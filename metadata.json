@@ -1,0 +1,6 @@
+{
+  "name": "SISMONEV DBD — Pencatatan & Pelaporan Program DBD",
+  "description": "Sistem informasi pencatatan kasus, penyelidikan epidemiologi, rekapitulasi wilayah, dan ekspor laporan Excel program Demam Berdarah Dengue (DBD) berbasis role Dinkes dan Puskesmas.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,682 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public role and unit assignment metadata for an authenticated portal user (PII isolated in private subcollection).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["dinkes", "puskesmas"],
+          "maxLength": 16
+        },
+        "unitName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "puskesmasId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "kecamatanId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "kabupatenKotaId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "role", "unitName", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated PII contact details for a user (email, NIP, phone).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "nip": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Server/Admin-managed marker granting Dinkes administrative privileges.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "grantedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "grantedAt"]
+    },
+    "PuskesmasUnit": {
+      "title": "PuskesmasUnit",
+      "description": "Puskesmas healthcare facility master record.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "kodeKemenkes": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "kabupatenKotaId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "kecamatanId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "kepalaPuskesmas": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "nipKepalaPuskesmas": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "kategori": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "emailUnit": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "code", "name", "kabupatenKotaId", "kecamatanId", "updatedAt"]
+    },
+    "WilayahKecamatan": {
+      "title": "WilayahKecamatan",
+      "description": "District administrative unit with population baseline.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "kabupatenKotaId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "population": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "code", "name", "kabupatenKotaId", "population", "updatedAt"]
+    },
+    "WilayahKelurahan": {
+      "title": "WilayahKelurahan",
+      "description": "Village/Kelurahan administrative unit linked to Kecamatan and Puskesmas.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "jenis": {
+          "type": "string",
+          "enum": ["Desa", "Kelurahan"],
+          "maxLength": 16
+        },
+        "provinsiCode": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "provinsiName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "kabupatenKotaId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "kecamatanId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "puskesmasId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "population": {
+          "type": "number"
+        },
+        "sasaran": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "code",
+        "name",
+        "jenis",
+        "kabupatenKotaId",
+        "kecamatanId",
+        "puskesmasId",
+        "population",
+        "updatedAt"
+      ]
+    },
+    "DbdCaseRecord": {
+      "title": "DbdCaseRecord",
+      "description": "Epidemiological Dengue/Chikungunya case record reported by Puskesmas or Dinkes.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "noRegister": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "nik": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "namaPasien": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "tanggalLahir": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "umur": {
+          "type": "number"
+        },
+        "kelompokUsia": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "jenisKelamin": {
+          "type": "string",
+          "enum": ["L", "P"],
+          "maxLength": 4
+        },
+        "alamat": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "rtRw": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "kabupatenKotaId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "kecamatanId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "kelurahanId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "puskesmasId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "faskesPerawat": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "tanggalSakit": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 20
+        },
+        "tanggalMasukFaskes": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 20
+        },
+        "tanggalLapor": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 20
+        },
+        "mingguEpidemiologi": {
+          "type": "number"
+        },
+        "tahun": {
+          "type": "number"
+        },
+        "diagnosis": {
+          "type": "string",
+          "enum": ["DD", "DBD", "SSD", "Suspek"],
+          "maxLength": 16
+        },
+        "statusAkhir": {
+          "type": "string",
+          "enum": ["Dirawat", "Sembuh", "Meninggal"],
+          "maxLength": 20
+        },
+        "lab": {
+          "type": "object"
+        },
+        "pe": {
+          "type": "object"
+        },
+        "verificationStatus": {
+          "type": "string",
+          "enum": ["Menunggu Verifikasi", "Terverifikasi", "Perlu Revisi"],
+          "maxLength": 32
+        },
+        "verificationNote": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "verifiedBy": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "verifiedAt": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "isKlbFlag": {
+          "type": "boolean"
+        },
+        "catatan": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "reportedByUserId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "reportedByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "noRegister",
+        "nik",
+        "namaPasien",
+        "umur",
+        "jenisKelamin",
+        "alamat",
+        "rtRw",
+        "kabupatenKotaId",
+        "kecamatanId",
+        "kelurahanId",
+        "puskesmasId",
+        "faskesPerawat",
+        "tanggalSakit",
+        "tanggalMasukFaskes",
+        "tanggalLapor",
+        "mingguEpidemiologi",
+        "tahun",
+        "diagnosis",
+        "statusAkhir",
+        "lab",
+        "pe",
+        "verificationStatus",
+        "reportedByUserId",
+        "reportedByName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MediaContent": {
+      "title": "MediaContent",
+      "description": "Program & Kegiatan or Berita & Informasi gallery record managed by Dinkes Admin.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["program", "berita"],
+          "maxLength": 16
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "subtitle": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 1200
+        },
+        "imageUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 700000
+        },
+        "date": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 20
+        },
+        "author": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "title",
+        "subtitle",
+        "description",
+        "imageUrl",
+        "date",
+        "author",
+        "ownerId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AppSettings": {
+      "title": "AppSettings",
+      "description": "Global visual theme, typography, landing page, login modal, and portal text configuration.",
+      "type": "object",
+      "properties": {
+        "themePresetId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "typographyPresetId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "typographySettings": {
+          "type": "object"
+        },
+        "homeSettings": {
+          "type": "object"
+        },
+        "topHeaderSettings": {
+          "type": "object"
+        },
+        "loginFormSettings": {
+          "type": "object"
+        },
+        "dinkesPageSettings": {
+          "type": "object"
+        },
+        "puskesmasPageSettings": {
+          "type": "object"
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "themePresetId",
+        "typographyPresetId",
+        "typographySettings",
+        "homeSettings",
+        "topHeaderSettings",
+        "loginFormSettings",
+        "dinkesPageSettings",
+        "puskesmasPageSettings",
+        "updatedByUid",
+        "updatedAt"
+      ]
+    },
+    "PortalLogo": {
+      "title": "PortalLogo",
+      "description": "Scoped institutional header logo asset.",
+      "type": "object",
+      "properties": {
+        "scopeKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "imageUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 700000
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["scopeKey", "imageUrl", "updatedByUid", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User role and unit assignment document (non-PII)."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Isolated PII document for user email, NIP, and phone."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminMarker" },
+      "description": "Trusted Dinkes admin marker collection."
+    },
+    "/puskesmas/{puskesmasId}": {
+      "schema": { "$ref": "#/entities/PuskesmasUnit" },
+      "description": "Puskesmas unit records."
+    },
+    "/wilayah_kecamatan/{kecamatanId}": {
+      "schema": { "$ref": "#/entities/WilayahKecamatan" },
+      "description": "Kecamatan administrative records."
+    },
+    "/wilayah_kelurahan/{kelurahanId}": {
+      "schema": { "$ref": "#/entities/WilayahKelurahan" },
+      "description": "Desa and Kelurahan administrative records."
+    },
+    "/cases/{caseId}": {
+      "schema": { "$ref": "#/entities/DbdCaseRecord" },
+      "description": "Dengue/Chikungunya surveillance case records."
+    },
+    "/media_items/{mediaId}": {
+      "schema": { "$ref": "#/entities/MediaContent" },
+      "description": "Program & Kegiatan and Berita & Informasi items."
+    },
+    "/app_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/AppSettings" },
+      "description": "Global application settings singleton document."
+    },
+    "/portal_logos/{logoId}": {
+      "schema": { "$ref": "#/entities/PortalLogo" },
+      "description": "Scoped portal header logos."
+    }
+  }
+}

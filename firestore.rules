@@ -1,0 +1,645 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -----------------------------------------------------------------------
+    // Global Hardened Primitives
+    // -----------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn()
+        && request.auth.token.email != null
+        && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidOptionalId(id) {
+      return id is string
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]*$');
+    }
+
+    function isNonEmptyString(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    function isBoundedString(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser()
+        && request.auth.token.email == 'rizkinurul71@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin()
+        || (isVerifiedUser()
+            && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function userDocExists() {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function getUserDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function getUserPuskesmasId() {
+      return userDocExists() ? getUserDoc().puskesmasId : '';
+    }
+
+    function getUserKabupatenId() {
+      return userDocExists() ? getUserDoc().kabupatenKotaId : '';
+    }
+
+    // -----------------------------------------------------------------------
+    // Validation Blueprints (Synchronized with firebase-blueprint.json)
+    // -----------------------------------------------------------------------
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'role', 'unitName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'role', 'unitName',
+          'puskesmasId', 'kecamatanId', 'kabupatenKotaId',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && isNonEmptyString(data.displayName, 120)
+        && data.role is string && data.role.size() <= 16
+        && data.role in ['dinkes', 'puskesmas']
+        && isNonEmptyString(data.unitName, 160)
+        && (!('puskesmasId' in data) || isValidOptionalId(data.puskesmasId))
+        && (!('kecamatanId' in data) || isValidOptionalId(data.kecamatanId))
+        && (!('kabupatenKotaId' in data) || isValidOptionalId(data.kabupatenKotaId))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(data) {
+      return data.keys().hasAll(['uid', 'email', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'nip', 'phone', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && (!('nip' in data) || isBoundedString(data.nip, 40))
+        && (!('phone' in data) || isBoundedString(data.phone, 32))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminMarker(data) {
+      return data.keys().hasAll(['uid', 'email', 'grantedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'grantedAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.grantedAt is timestamp;
+    }
+
+    function isValidPuskesmasUnit(data) {
+      return data.keys().hasAll([
+          'id', 'code', 'name', 'kabupatenKotaId', 'kecamatanId', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'code', 'kodeKemenkes', 'name', 'kabupatenKotaId', 'kecamatanId',
+          'address', 'kepalaPuskesmas', 'nipKepalaPuskesmas', 'kategori',
+          'phone', 'emailUnit', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isNonEmptyString(data.code, 32)
+        && (!('kodeKemenkes' in data) || isBoundedString(data.kodeKemenkes, 32))
+        && isNonEmptyString(data.name, 160)
+        && isValidId(data.kabupatenKotaId)
+        && isValidId(data.kecamatanId)
+        && (!('address' in data) || isBoundedString(data.address, 300))
+        && (!('kepalaPuskesmas' in data) || isBoundedString(data.kepalaPuskesmas, 120))
+        && (!('nipKepalaPuskesmas' in data) || isBoundedString(data.nipKepalaPuskesmas, 40))
+        && (!('kategori' in data) || isBoundedString(data.kategori, 64))
+        && (!('phone' in data) || isBoundedString(data.phone, 32))
+        && (!('emailUnit' in data) || isBoundedString(data.emailUnit, 160))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWilayahKecamatan(data) {
+      return data.keys().hasAll(['id', 'code', 'name', 'kabupatenKotaId', 'population', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'code', 'name', 'kabupatenKotaId', 'population', 'updatedAt'])
+        && isValidId(data.id)
+        && isNonEmptyString(data.code, 32)
+        && isNonEmptyString(data.name, 120)
+        && isValidId(data.kabupatenKotaId)
+        && data.population is number && data.population >= 0 && data.population <= 100000000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWilayahKelurahan(data) {
+      return data.keys().hasAll([
+          'id', 'code', 'name', 'jenis', 'kabupatenKotaId', 'kecamatanId',
+          'puskesmasId', 'population', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'code', 'name', 'jenis', 'provinsiCode', 'provinsiName',
+          'kabupatenKotaId', 'kecamatanId', 'puskesmasId',
+          'population', 'sasaran', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isNonEmptyString(data.code, 32)
+        && isNonEmptyString(data.name, 120)
+        && data.jenis is string && data.jenis.size() <= 16 && data.jenis in ['Desa', 'Kelurahan']
+        && (!('provinsiCode' in data) || isBoundedString(data.provinsiCode, 16))
+        && (!('provinsiName' in data) || isBoundedString(data.provinsiName, 120))
+        && isValidId(data.kabupatenKotaId)
+        && isValidId(data.kecamatanId)
+        && isValidOptionalId(data.puskesmasId)
+        && data.population is number && data.population >= 0 && data.population <= 20000000
+        && (!('sasaran' in data) || (data.sasaran is number && data.sasaran >= 0 && data.sasaran <= 20000000))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCaseLab(lab) {
+      return lab is map
+        && lab.keys().hasAll(['trombosit', 'hematokrit', 'ns1', 'igmIgg'])
+        && lab.keys().hasOnly(['trombosit', 'hematokrit', 'ns1', 'igmIgg'])
+        && lab.trombosit is number && lab.trombosit >= 0 && lab.trombosit <= 2000000
+        && lab.hematokrit is number && lab.hematokrit >= 0 && lab.hematokrit <= 100
+        && lab.ns1 is string && lab.ns1.size() <= 24 && lab.ns1 in ['Positif', 'Negatif', 'Belum Diperiksa']
+        && lab.igmIgg is string && lab.igmIgg.size() <= 24 && lab.igmIgg in ['Positif', 'Negatif', 'Belum Diperiksa'];
+    }
+
+    function isValidCasePe(pe) {
+      return pe is map
+        && pe.keys().hasAll(['statusPe', 'rumahDiperiksa', 'rumahPositifJentik', 'abj', 'tindakLanjut'])
+        && pe.keys().hasOnly(['statusPe', 'tanggalPe', 'rumahDiperiksa', 'rumahPositifJentik', 'abj', 'tindakLanjut'])
+        && pe.statusPe is string && pe.statusPe.size() <= 16 && pe.statusPe in ['Sudah PE', 'Belum PE']
+        && (!('tanggalPe' in pe) || isBoundedString(pe.tanggalPe, 20))
+        && pe.rumahDiperiksa is number && pe.rumahDiperiksa >= 0 && pe.rumahDiperiksa <= 100000
+        && pe.rumahPositifJentik is number && pe.rumahPositifJentik >= 0 && pe.rumahPositifJentik <= 100000
+        && pe.abj is number && pe.abj >= 0 && pe.abj <= 100
+        && pe.tindakLanjut is list
+        && pe.tindakLanjut.size() <= 4
+        && pe.tindakLanjut.hasOnly(['PSN 3M Plus', 'Larvasidasi', 'Fogging Fokus', 'Penyuluhan'])
+        && (pe.tindakLanjut.size() == 0 || pe.tindakLanjut[0] is string);
+    }
+
+    function isValidDbdCase(data) {
+      return data.keys().hasAll([
+          'id', 'noRegister', 'nik', 'namaPasien', 'umur', 'jenisKelamin',
+          'alamat', 'rtRw', 'kabupatenKotaId', 'kecamatanId', 'kelurahanId',
+          'puskesmasId', 'faskesPerawat', 'tanggalSakit', 'tanggalMasukFaskes',
+          'tanggalLapor', 'mingguEpidemiologi', 'tahun', 'diagnosis',
+          'statusAkhir', 'lab', 'pe', 'verificationStatus',
+          'reportedByUserId', 'reportedByName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'noRegister', 'nik', 'namaPasien', 'tanggalLahir', 'umur',
+          'kelompokUsia', 'jenisKelamin', 'alamat', 'rtRw',
+          'kabupatenKotaId', 'kecamatanId', 'kelurahanId', 'puskesmasId',
+          'faskesPerawat', 'tanggalSakit', 'tanggalMasukFaskes', 'tanggalLapor',
+          'mingguEpidemiologi', 'tahun', 'diagnosis', 'statusAkhir', 'lab', 'pe',
+          'verificationStatus', 'verificationNote', 'verifiedBy', 'verifiedAt',
+          'isKlbFlag', 'catatan', 'reportedByUserId', 'reportedByName',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isNonEmptyString(data.noRegister, 64)
+        && isNonEmptyString(data.nik, 32)
+        && isNonEmptyString(data.namaPasien, 120)
+        && (!('tanggalLahir' in data) || isBoundedString(data.tanggalLahir, 20))
+        && data.umur is number && data.umur >= 0 && data.umur <= 150
+        && (!('kelompokUsia' in data) || isBoundedString(data.kelompokUsia, 32))
+        && data.jenisKelamin is string && data.jenisKelamin.size() <= 4 && data.jenisKelamin in ['L', 'P']
+        && isNonEmptyString(data.alamat, 300)
+        && isBoundedString(data.rtRw, 24)
+        && isValidId(data.kabupatenKotaId)
+        && isValidId(data.kecamatanId)
+        && isValidId(data.kelurahanId)
+        && isValidId(data.puskesmasId)
+        && isNonEmptyString(data.faskesPerawat, 160)
+        && data.tanggalSakit is string && data.tanggalSakit.size() >= 8 && data.tanggalSakit.size() <= 20
+        && data.tanggalMasukFaskes is string && data.tanggalMasukFaskes.size() >= 8 && data.tanggalMasukFaskes.size() <= 20
+        && data.tanggalLapor is string && data.tanggalLapor.size() >= 8 && data.tanggalLapor.size() <= 20
+        && data.mingguEpidemiologi is number && data.mingguEpidemiologi >= 1 && data.mingguEpidemiologi <= 53
+        && data.tahun is number && data.tahun >= 2000 && data.tahun <= 2100
+        && data.diagnosis is string && data.diagnosis.size() <= 16 && data.diagnosis in ['DD', 'DBD', 'SSD', 'Suspek']
+        && data.statusAkhir is string && data.statusAkhir.size() <= 20 && data.statusAkhir in ['Dirawat', 'Sembuh', 'Meninggal']
+        && isValidCaseLab(data.lab)
+        && isValidCasePe(data.pe)
+        && data.verificationStatus is string && data.verificationStatus.size() <= 32
+        && data.verificationStatus in ['Menunggu Verifikasi', 'Terverifikasi', 'Perlu Revisi']
+        && (!('verificationNote' in data) || isBoundedString(data.verificationNote, 500))
+        && (!('verifiedBy' in data) || isBoundedString(data.verifiedBy, 120))
+        && (!('verifiedAt' in data) || isBoundedString(data.verifiedAt, 32))
+        && (!('isKlbFlag' in data) || data.isKlbFlag is bool)
+        && (!('catatan' in data) || isBoundedString(data.catatan, 500))
+        && isValidId(data.reportedByUserId)
+        && isNonEmptyString(data.reportedByName, 120)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMediaContent(data) {
+      return data.keys().hasAll([
+          'id', 'type', 'title', 'subtitle', 'description',
+          'imageUrl', 'date', 'author', 'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'type', 'title', 'subtitle', 'description',
+          'imageUrl', 'date', 'author', 'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.type is string && data.type.size() <= 16 && data.type in ['program', 'berita']
+        && isNonEmptyString(data.title, 200)
+        && isBoundedString(data.subtitle, 200)
+        && isBoundedString(data.description, 1200)
+        && isNonEmptyString(data.imageUrl, 700000)
+        && data.date is string && data.date.size() >= 8 && data.date.size() <= 20
+        && isNonEmptyString(data.author, 120)
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAppSettings(data) {
+      return data.keys().hasAll([
+          'themePresetId', 'typographyPresetId', 'typographySettings',
+          'homeSettings', 'topHeaderSettings', 'loginFormSettings',
+          'dinkesPageSettings', 'puskesmasPageSettings',
+          'updatedByUid', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'themePresetId', 'typographyPresetId', 'typographySettings',
+          'homeSettings', 'topHeaderSettings', 'loginFormSettings',
+          'dinkesPageSettings', 'puskesmasPageSettings',
+          'updatedByUid', 'updatedAt'
+        ])
+        && isNonEmptyString(data.themePresetId, 64)
+        && isNonEmptyString(data.typographyPresetId, 64)
+        && data.typographySettings is map
+        && data.homeSettings is map
+        && data.topHeaderSettings is map
+        && data.loginFormSettings is map
+        && data.dinkesPageSettings is map
+        && data.puskesmasPageSettings is map
+        && isValidId(data.updatedByUid)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPortalLogo(data) {
+      return data.keys().hasAll(['scopeKey', 'imageUrl', 'updatedByUid', 'updatedAt'])
+        && data.keys().hasOnly(['scopeKey', 'imageUrl', 'updatedByUid', 'updatedAt'])
+        && isValidId(data.scopeKey)
+        && isNonEmptyString(data.imageUrl, 700000)
+        && isValidId(data.updatedByUid)
+        && data.updatedAt is timestamp;
+    }
+
+    // -----------------------------------------------------------------------
+    // Collection Rules
+    // -----------------------------------------------------------------------
+
+    // Users (Public role/unit profile only — PII isolated in private subcollection)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId)
+        && isVerifiedUser()
+        && isValidUserProfile(incoming())
+        && incoming().uid == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(userId)
+            && incoming().role == 'puskesmas'
+            && (!('puskesmasId' in incoming())
+                || incoming().puskesmasId == ''
+                || exists(/databases/$(database)/documents/puskesmas/$(incoming().puskesmasId)))
+          )
+        );
+      allow update: if isValidId(userId)
+        && isVerifiedUser()
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'role', 'unitName',
+              'puskesmasId', 'kecamatanId', 'kabupatenKotaId', 'updatedAt'
+            ]))
+          || (isOwner(userId)
+              && incoming().role == existing().role
+              && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']))
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+
+      // Isolated PII Subcollection (email, nip, phone)
+      match /private/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId)
+          && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow create: if isValidId(userId) && isValidId(docId)
+          && isVerifiedUser()
+          && isValidUserPrivateInfo(incoming())
+          && incoming().uid == userId
+          && incoming().updatedAt == request.time
+          && (isOwner(userId) || isAdmin())
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isValidId(userId) && isValidId(docId)
+          && isVerifiedUser()
+          && isValidUserPrivateInfo(incoming())
+          && incoming().uid == existing().uid
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'nip', 'phone', 'updatedAt'])
+          && (isOwner(userId) || isAdmin());
+        allow delete: if isValidId(userId) && isValidId(docId) && isAdmin();
+      }
+    }
+
+    // Trusted Admin Markers
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId)
+        && isAdmin()
+        && isValidAdminMarker(incoming())
+        && incoming().uid == userId
+        && incoming().grantedAt == request.time;
+      allow update: if isValidId(userId)
+        && isAdmin()
+        && isValidAdminMarker(incoming())
+        && incoming().uid == existing().uid
+        && incoming().grantedAt == existing().grantedAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email']);
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // Puskesmas Master Units
+    match /puskesmas/{puskesmasId} {
+      allow get: if isValidId(puskesmasId)
+        && isVerifiedUser()
+        && (isAdmin() || puskesmasId == getUserPuskesmasId());
+      allow list: if isVerifiedUser()
+        && (isAdmin() || existing().id == getUserPuskesmasId());
+      allow create: if isValidId(puskesmasId)
+        && isAdmin()
+        && isValidPuskesmasUnit(incoming())
+        && incoming().id == puskesmasId
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(puskesmasId)
+        && isVerifiedUser()
+        && isValidPuskesmasUnit(incoming())
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'code', 'kodeKemenkes', 'name', 'kabupatenKotaId', 'kecamatanId',
+              'address', 'kepalaPuskesmas', 'nipKepalaPuskesmas', 'kategori',
+              'phone', 'emailUnit', 'updatedAt'
+            ]))
+          || (puskesmasId == getUserPuskesmasId()
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'name', 'kecamatanId', 'kabupatenKotaId',
+                'address', 'kepalaPuskesmas', 'nipKepalaPuskesmas', 'kategori',
+                'phone', 'emailUnit', 'updatedAt'
+              ]))
+        );
+      allow delete: if isValidId(puskesmasId) && isAdmin();
+    }
+
+    // Wilayah Kecamatan
+    match /wilayah_kecamatan/{kecamatanId} {
+      allow get: if isValidId(kecamatanId)
+        && isVerifiedUser()
+        && (isAdmin() || existing().kabupatenKotaId == getUserKabupatenId());
+      allow list: if isVerifiedUser()
+        && (isAdmin() || existing().kabupatenKotaId == getUserKabupatenId());
+      allow create: if isValidId(kecamatanId)
+        && isAdmin()
+        && isValidWilayahKecamatan(incoming())
+        && incoming().id == kecamatanId
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(kecamatanId)
+        && isAdmin()
+        && isValidWilayahKecamatan(incoming())
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'code', 'name', 'kabupatenKotaId', 'population', 'updatedAt'
+        ]);
+      allow delete: if isValidId(kecamatanId) && isAdmin();
+    }
+
+    // Wilayah Desa & Kelurahan
+    match /wilayah_kelurahan/{kelurahanId} {
+      allow get: if isValidId(kelurahanId)
+        && isVerifiedUser()
+        && (isAdmin()
+            || existing().puskesmasId == getUserPuskesmasId()
+            || existing().kabupatenKotaId == getUserKabupatenId());
+      allow list: if isVerifiedUser()
+        && (isAdmin()
+            || existing().puskesmasId == getUserPuskesmasId()
+            || existing().kabupatenKotaId == getUserKabupatenId());
+      allow create: if isValidId(kelurahanId)
+        && isVerifiedUser()
+        && isValidWilayahKelurahan(incoming())
+        && incoming().id == kelurahanId
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (incoming().puskesmasId == getUserPuskesmasId()
+              && incoming().kabupatenKotaId == getUserKabupatenId())
+        );
+      allow update: if isValidId(kelurahanId)
+        && isVerifiedUser()
+        && isValidWilayahKelurahan(incoming())
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'code', 'name', 'jenis', 'provinsiCode', 'provinsiName',
+              'kabupatenKotaId', 'kecamatanId', 'puskesmasId',
+              'population', 'sasaran', 'updatedAt'
+            ]))
+          || ((existing().puskesmasId == getUserPuskesmasId()
+                || (existing().puskesmasId == '' && existing().kabupatenKotaId == getUserKabupatenId()))
+              && (incoming().puskesmasId == getUserPuskesmasId() || incoming().puskesmasId == '')
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'name', 'jenis', 'provinsiName',
+                'kabupatenKotaId', 'kecamatanId', 'puskesmasId',
+                'population', 'sasaran', 'updatedAt'
+              ]))
+        );
+      allow delete: if isValidId(kelurahanId) && isAdmin();
+    }
+
+    // Surveillance Cases (Contains Patient PII)
+    match /cases/{caseId} {
+      allow get: if isValidId(caseId)
+        && isVerifiedUser()
+        && (isAdmin() || existing().puskesmasId == getUserPuskesmasId());
+      allow list: if isVerifiedUser()
+        && (isAdmin() || existing().puskesmasId == getUserPuskesmasId());
+      allow create: if isValidId(caseId)
+        && isVerifiedUser()
+        && isValidDbdCase(incoming())
+        && incoming().id == caseId
+        && incoming().reportedByUserId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (incoming().puskesmasId == getUserPuskesmasId()
+              && incoming().verificationStatus == 'Menunggu Verifikasi'
+              && exists(/databases/$(database)/documents/puskesmas/$(incoming().puskesmasId)))
+        );
+      allow update: if isValidId(caseId)
+        && isVerifiedUser()
+        && isValidDbdCase(incoming())
+        && incoming().id == existing().id
+        && incoming().reportedByUserId == existing().reportedByUserId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Dinkes Admin (Verify / Revise / Full Edit / KLB Override)
+          (isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'nik', 'namaPasien', 'tanggalLahir', 'umur', 'kelompokUsia',
+              'jenisKelamin', 'alamat', 'rtRw', 'kabupatenKotaId', 'kecamatanId',
+              'kelurahanId', 'puskesmasId', 'faskesPerawat', 'tanggalSakit',
+              'tanggalMasukFaskes', 'tanggalLapor', 'mingguEpidemiologi',
+              'tahun', 'diagnosis', 'statusAkhir', 'lab', 'pe',
+              'verificationStatus', 'verificationNote', 'verifiedBy', 'verifiedAt',
+              'isKlbFlag', 'catatan', 'updatedAt'
+            ]))
+          || (
+            // Tier 2: Puskesmas Owner (Terminal State Lock on 'Terverifikasi')
+            existing().puskesmasId == getUserPuskesmasId()
+            && existing().verificationStatus != 'Terverifikasi'
+            && incoming().puskesmasId == existing().puskesmasId
+            && incoming().verificationStatus == 'Menunggu Verifikasi'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'nik', 'namaPasien', 'tanggalLahir', 'umur', 'kelompokUsia',
+              'jenisKelamin', 'alamat', 'rtRw', 'kabupatenKotaId', 'kecamatanId',
+              'kelurahanId', 'faskesPerawat', 'tanggalSakit',
+              'tanggalMasukFaskes', 'tanggalLapor', 'mingguEpidemiologi',
+              'tahun', 'diagnosis', 'statusAkhir', 'lab', 'pe',
+              'verificationStatus', 'verificationNote', 'catatan', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(caseId)
+        && isVerifiedUser()
+        && (
+          isAdmin()
+          || (existing().puskesmasId == getUserPuskesmasId()
+              && existing().verificationStatus != 'Terverifikasi')
+        );
+    }
+
+    // Media Content Items (Program & Berita)
+    match /media_items/{mediaId} {
+      allow get: if isValidId(mediaId)
+        && isVerifiedUser()
+        && (isAdmin() || existing().type in ['program', 'berita']);
+      allow list: if isVerifiedUser()
+        && (isAdmin() || existing().type in ['program', 'berita']);
+      allow create: if isValidId(mediaId)
+        && isAdmin()
+        && isValidMediaContent(incoming())
+        && incoming().id == mediaId
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(mediaId)
+        && isAdmin()
+        && isValidMediaContent(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'type', 'title', 'subtitle', 'description', 'imageUrl',
+          'date', 'author', 'updatedAt'
+        ]);
+      allow delete: if isValidId(mediaId) && isAdmin();
+    }
+
+    // Global App Settings Singleton
+    match /app_settings/{settingId} {
+      allow get: if isValidId(settingId) && isVerifiedUser();
+      allow create: if isValidId(settingId)
+        && settingId == 'global'
+        && isAdmin()
+        && isValidAppSettings(incoming())
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(settingId)
+        && settingId == 'global'
+        && isAdmin()
+        && isValidAppSettings(incoming())
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'themePresetId', 'typographyPresetId', 'typographySettings',
+          'homeSettings', 'topHeaderSettings', 'loginFormSettings',
+          'dinkesPageSettings', 'puskesmasPageSettings',
+          'updatedByUid', 'updatedAt'
+        ]);
+      allow delete: if isValidId(settingId) && isAdmin();
+    }
+
+    // Scoped Portal Header Logos
+    match /portal_logos/{logoId} {
+      allow get: if isValidId(logoId)
+        && isVerifiedUser()
+        && (isAdmin() || logoId == 'puskesmas-default' || logoId == getUserPuskesmasId());
+      allow create: if isValidId(logoId)
+        && isAdmin()
+        && isValidPortalLogo(incoming())
+        && incoming().scopeKey == logoId
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(logoId)
+        && isAdmin()
+        && isValidPortalLogo(incoming())
+        && incoming().scopeKey == existing().scopeKey
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'imageUrl', 'updatedByUid', 'updatedAt'
+        ]);
+      allow delete: if isValidId(logoId) && isAdmin();
+    }
+  }
+}

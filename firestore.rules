@@ -814,11 +814,11 @@ service cloud.firestore {
         && incoming().reportedByUserId == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && (isAdmin() || existsAfter(/databases/$(database)/documents/cases/$(caseId)))
         && (
           isAdmin()
-          || ((incoming().puskesmasId == getUserPuskesmasId() || getUserRole() == 'rumah_sakit')
-              && incoming().verificationStatus == 'Menunggu Verifikasi')
+          || (existsAfter(/databases/$(database)/documents/cases/$(caseId))
+              && ((incoming().puskesmasId == getUserPuskesmasId() || getUserRole() == 'rumah_sakit')
+                  && incoming().verificationStatus == 'Menunggu Verifikasi'))
         );
       allow update: if isValidId(caseId)
         && isVerifiedUser()

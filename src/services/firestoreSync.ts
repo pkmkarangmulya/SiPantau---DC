@@ -1159,7 +1159,7 @@ export async function seedInitialFirestoreIfNeeded(
     const fullCaseData: Record<string, unknown> = {
       id: docId,
       noRegister: truncateNonEmpty(c.noRegister, 64, 'DBD-2026-0001'),
-      reportedByUserId: session.firebaseUser.uid,
+      reportedByUserId: sanitizeId(c.reportedByUserId || session.firebaseUser.uid),
       reportedByName: truncateNonEmpty(
         c.reportedByName || session.profile.displayName || 'Administrator',
         120,

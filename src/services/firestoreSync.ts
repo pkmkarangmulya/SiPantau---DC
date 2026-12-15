@@ -932,56 +932,189 @@ export async function seedInitialFirestoreIfNeeded(
   // Batch Stage 2: Commit each collection in small deduplicated batches for clear diagnostics & rule-budget safety
   const commitStage2Collection = async (
     label: string,
-    ops: BatchWriteOp[]
+    ops: Array<BatchWriteOp & { docId?: string; createData?: Record<string, unknown> }>
   ): Promise<void> => {
     if (ops.length === 0) return;
     try {
-      await commitChunkedBatchSets(ops, 50);
-    } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `seed_stage2/${label}`);
+      await commitChunkedBatchSets(ops, 10);
+    } catch {
+      // Fall back to per-document execution to auto-repair legacy update conflicts or pinpoint exact failing docId
+      for (const op of ops) {
+        const opId = op.docId || op.ref.id;
+        const opMode = op.mode || 'set';
+        try {
+          if (opMode === 'update') {
+            await updateDoc(op.ref, op.data);
+          } else {
+            await setDoc(op.ref, op.data);
+          }
+        } catch (singleErr) {
+          if (opMode === 'update' && op.createData) {
+            try {
+              await deleteDoc(op.ref);
+              await setDoc(op.ref, op.createData);
+              continue;
+            } catch (repairErr) {
+              handleFirestoreError(
+                repairErr,
+                OperationType.WRITE,
+                `seed_stage2/${label}/${opId}:repair`
+              );
+            }
+          }
+          handleFirestoreError(
+            singleErr,
+            OperationType.WRITE,
+            `seed_stage2/${label}/${opId}:${opMode}`
+          );
+        }
+      }
     }
   };
 
-  // Detect already-existing immutable-createdAt docs so retries/resets use updateDoc instead of overwriting createdAt
+  const CASE_ALLOWED_KEYS = new Set([
+    'id', 'noRegister', 'nik', 'namaPasien', 'tanggalLahir', 'umur',
+    'kelompokUsia', 'jenisKelamin', 'alamat', 'rtRw',
+    'kabupatenKotaId', 'kecamatanId', 'kelurahanId', 'puskesmasId',
+    'statusPerawatan', 'tipeFaskesPerawat', 'faskesPerawatId',
+    'faskesPerawat', 'tanggalSakit', 'tanggalMasukFaskes', 'tanggalLapor',
+    'isBackdate', 'backdateProposedDate', 'backdateReason', 'backdateStatus',
+    'mingguEpidemiologi', 'tahun', 'caseCategories', 'categoryDiagnoses',
+    'diagnosis', 'statusAkhir', 'tanggalAkhirPemantauan',
+    'monitoringStatus', 'monitoringLogs', 'lab', 'pe',
+    'verificationStatus', 'verificationNote', 'verifiedBy', 'verifiedAt',
+    'isKlbFlag', 'catatan', 'reportedByUserId', 'reportedByName',
+    'createdAt', 'updatedAt',
+  ]);
+  const PUB_ALLOWED_KEYS = new Set([
+    'id', 'kabupatenKotaId', 'kecamatanId', 'puskesmasId',
+    'statusPerawatan', 'tipeFaskesPerawat', 'faskesPerawatId',
+    'faskesPerawat', 'tanggalSakit', 'mingguEpidemiologi', 'tahun',
+    'caseCategories', 'categoryDiagnoses', 'diagnosis', 'statusAkhir',
+    'peStatus', 'peRumahDiperiksa', 'peAbj',
+    'chikungunyaIgm', 'chikungunyaPcr', 'malariaRdt', 'malariaMikroskopis',
+    'verificationStatus', 'isKlbFlag', 'reportedByUserId',
+    'createdAt', 'updatedAt',
+  ]);
+  const MEDIA_ALLOWED_KEYS = new Set([
+    'id', 'type', 'title', 'subtitle', 'description',
+    'imageUrl', 'date', 'author', 'ownerId', 'createdAt', 'updatedAt',
+  ]);
+
   const [existingCasesSnap, existingPubSnap, existingMediaSnap] =
     await Promise.all([
-      getDocs(query(collection(db, 'cases'), limit(250))).catch(() => null),
-      getDocs(query(collection(db, 'public_cases'), limit(250))).catch(() => null),
-      getDocs(query(collection(db, 'media_items'), limit(100))).catch(() => null),
+      getDocs(query(collection(db, 'cases'), limit(250))),
+      getDocs(query(collection(db, 'public_cases'), limit(250))),
+      getDocs(query(collection(db, 'media_items'), limit(100))),
     ]);
 
-  const existingCaseIds = new Set(existingCasesSnap?.docs.map((d) => d.id) ?? []);
-  const existingPubIds = new Set(existingPubSnap?.docs.map((d) => d.id) ?? []);
-  const existingMediaIds = new Set(existingMediaSnap?.docs.map((d) => d.id) ?? []);
+  const existingCaseIds = new Set<string>();
+  const staleRefsToDelete: DocumentReference[] = [];
+
+  existingCasesSnap.docs.forEach((docSnap) => {
+    const d = docSnap.data();
+    const hasOnlyAllowedKeys = Object.keys(d).every((k) => CASE_ALLOWED_KEYS.has(k));
+    const isUpdatable =
+      d.createdAt instanceof Timestamp &&
+      d.id === docSnap.id &&
+      typeof d.reportedByUserId === 'string' &&
+      d.reportedByUserId.length > 0 &&
+      typeof d.reportedByName === 'string' &&
+      d.reportedByName.length > 0 &&
+      typeof d.noRegister === 'string' &&
+      d.noRegister.length > 0 &&
+      hasOnlyAllowedKeys;
+    if (isUpdatable) {
+      existingCaseIds.add(docSnap.id);
+    } else {
+      staleRefsToDelete.push(docSnap.ref);
+    }
+  });
+
+  const existingPubIds = new Set<string>();
+  existingPubSnap.docs.forEach((docSnap) => {
+    const d = docSnap.data();
+    const hasOnlyAllowedKeys = Object.keys(d).every((k) => PUB_ALLOWED_KEYS.has(k));
+    const isUpdatable =
+      d.createdAt instanceof Timestamp &&
+      d.id === docSnap.id &&
+      typeof d.reportedByUserId === 'string' &&
+      d.reportedByUserId.length > 0 &&
+      hasOnlyAllowedKeys;
+    if (isUpdatable) {
+      existingPubIds.add(docSnap.id);
+    } else {
+      staleRefsToDelete.push(docSnap.ref);
+    }
+  });
+
+  const existingMediaIds = new Set<string>();
+  existingMediaSnap.docs.forEach((docSnap) => {
+    const d = docSnap.data();
+    const hasOnlyAllowedKeys = Object.keys(d).every((k) => MEDIA_ALLOWED_KEYS.has(k));
+    const isUpdatable =
+      d.createdAt instanceof Timestamp &&
+      d.id === docSnap.id &&
+      typeof d.ownerId === 'string' &&
+      d.ownerId.length > 0 &&
+      hasOnlyAllowedKeys;
+    if (isUpdatable) {
+      existingMediaIds.add(docSnap.id);
+    } else {
+      staleRefsToDelete.push(docSnap.ref);
+    }
+  });
+
+  if (staleRefsToDelete.length > 0) {
+    try {
+      for (let i = 0; i < staleRefsToDelete.length; i += 20) {
+        const batch = writeBatch(db);
+        staleRefsToDelete.slice(i, i + 20).forEach((ref) => batch.delete(ref));
+        await batch.commit();
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, 'seed_stage2/cleanup');
+    }
+  }
 
   // 2a. Cases + 2b. Public Cases
-  const caseOpsMap = new Map<string, BatchWriteOp>();
-  const pubCaseOpsMap = new Map<string, BatchWriteOp>();
+  const caseOpsMap = new Map<
+    string,
+    BatchWriteOp & { docId?: string; createData?: Record<string, unknown> }
+  >();
+  const pubCaseOpsMap = new Map<
+    string,
+    BatchWriteOp & { docId?: string; createData?: Record<string, unknown> }
+  >();
   payload.cases.forEach((c) => {
     const docId = sanitizeId(c.id);
     const caseFields = buildCaseFirestoreUpdatableFields({ ...c, id: docId }, true);
+    const fullCaseData: Record<string, unknown> = {
+      id: docId,
+      noRegister: truncateNonEmpty(c.noRegister, 64, 'DBD-2026-0001'),
+      reportedByUserId: uid,
+      reportedByName: truncateNonEmpty(
+        c.reportedByName || session.profile.displayName || 'Administrator',
+        120,
+        'Administrator'
+      ),
+      ...caseFields,
+      createdAt: serverTimestamp(),
+    };
     if (existingCaseIds.has(docId)) {
       caseOpsMap.set(docId, {
+        docId,
         ref: doc(db, 'cases', docId),
         mode: 'update',
         data: caseFields,
+        createData: fullCaseData,
       });
     } else {
       caseOpsMap.set(docId, {
+        docId,
         ref: doc(db, 'cases', docId),
         mode: 'set',
-        data: {
-          id: docId,
-          noRegister: truncateNonEmpty(c.noRegister, 64, 'DBD-2026-0001'),
-          reportedByUserId: uid,
-          reportedByName: truncateNonEmpty(
-            c.reportedByName || session.profile.displayName || 'Administrator',
-            120,
-            'Administrator'
-          ),
-          ...caseFields,
-          createdAt: serverTimestamp(),
-        },
+        data: fullCaseData,
       });
     }
     knownIds.cases.add(docId);
@@ -990,22 +1123,26 @@ export async function seedInitialFirestoreIfNeeded(
       { ...c, id: docId },
       true
     );
+    const fullPubData: Record<string, unknown> = {
+      id: docId,
+      reportedByUserId: uid,
+      ...pubFields,
+      createdAt: serverTimestamp(),
+    };
     if (existingPubIds.has(docId)) {
       pubCaseOpsMap.set(docId, {
+        docId,
         ref: doc(db, 'public_cases', docId),
         mode: 'update',
         data: pubFields,
+        createData: fullPubData,
       });
     } else {
       pubCaseOpsMap.set(docId, {
+        docId,
         ref: doc(db, 'public_cases', docId),
         mode: 'set',
-        data: {
-          id: docId,
-          reportedByUserId: uid,
-          ...pubFields,
-          createdAt: serverTimestamp(),
-        },
+        data: fullPubData,
       });
     }
     knownIds.publicCases.add(docId);
@@ -1015,26 +1152,33 @@ export async function seedInitialFirestoreIfNeeded(
   await commitStage2Collection('public_cases', Array.from(pubCaseOpsMap.values()));
 
   // 2c. Media Items
-  const mediaOpsMap = new Map<string, BatchWriteOp>();
+  const mediaOpsMap = new Map<
+    string,
+    BatchWriteOp & { docId?: string; createData?: Record<string, unknown> }
+  >();
   payload.mediaItems.forEach((m) => {
     const docId = sanitizeId(m.id);
     const mediaFields = buildMediaFirestoreFields({ ...m, id: docId });
+    const fullMediaData: Record<string, unknown> = {
+      id: docId,
+      ownerId: uid,
+      ...mediaFields,
+      createdAt: serverTimestamp(),
+    };
     if (existingMediaIds.has(docId)) {
       mediaOpsMap.set(docId, {
+        docId,
         ref: doc(db, 'media_items', docId),
         mode: 'update',
         data: mediaFields,
+        createData: fullMediaData,
       });
     } else {
       mediaOpsMap.set(docId, {
+        docId,
         ref: doc(db, 'media_items', docId),
         mode: 'set',
-        data: {
-          id: docId,
-          ownerId: uid,
-          ...mediaFields,
-          createdAt: serverTimestamp(),
-        },
+        data: fullMediaData,
       });
     }
     knownIds.media.add(docId);

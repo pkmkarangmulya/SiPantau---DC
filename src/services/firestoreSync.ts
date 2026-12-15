@@ -77,6 +77,7 @@ export interface ResolvedFirebaseSession {
   profile: FirebaseUserProfile;
   privateInfo: FirebasePrivateInfo;
   isAdmin: boolean;
+  persistedPuskesmasId: string;
 }
 
 export interface PublicBootstrapPayload {
@@ -636,10 +637,12 @@ export async function resolveOrBootstrapFirebaseUser(
   }
 
   let profileData: FirebaseUserProfile | null = null;
+  let persistedPuskesmasId = '';
   try {
     const userSnap = await getDoc(userDocRef);
     if (userSnap.exists()) {
       const d = userSnap.data();
+      persistedPuskesmasId = d.puskesmasId ? String(d.puskesmasId) : '';
       profileData = {
         uid: String(d.uid || user.uid),
         displayName: String(d.displayName || user.displayName || 'Petugas'),
@@ -650,7 +653,7 @@ export async function resolveOrBootstrapFirebaseUser(
               ? 'rumah_sakit'
               : 'puskesmas',
         unitName: String(d.unitName || 'Unit Layanan'),
-        puskesmasId: d.puskesmasId ? String(d.puskesmasId) : '',
+        puskesmasId: persistedPuskesmasId,
         kecamatanId: d.kecamatanId ? String(d.kecamatanId) : '',
         kabupatenKotaId: d.kabupatenKotaId ? String(d.kabupatenKotaId) : '',
       };
@@ -739,6 +742,7 @@ export async function resolveOrBootstrapFirebaseUser(
         updatedAt: serverTimestamp(),
       });
       profileData = createdProfile;
+      persistedPuskesmasId = createdProfile.puskesmasId || '';
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `users/${user.uid}`);
     }
@@ -807,6 +811,7 @@ export async function resolveOrBootstrapFirebaseUser(
     profile: profileData,
     privateInfo: privateData,
     isAdmin,
+    persistedPuskesmasId,
   };
 }
 
@@ -1063,7 +1068,7 @@ export function subscribeToFirestoreCollections(
     }
   };
 
-  const pkmId = session.profile.puskesmasId || '';
+  const pkmId = session.persistedPuskesmasId || '';
   const kabId = session.profile.kabupatenKotaId || '';
 
   // 0. Sync Manifest Singleton

@@ -9,7 +9,7 @@
 2. **PII Isolation & Public Beranda Safety**:
    - User PII (`email`, `nip`, `phone`) is stored strictly in `/users/{userId}/private/{docId}` and readable/writable only by `isOwner(userId)` or `isAdmin()`. Officer directory `/officer_accounts` is `isAdmin()` only; `/account_invites/{inviteId}` `get` is strictly `isAdmin()` or matching verified email (`existing().email == request.auth.token.email`).
    - Patient PII in `/cases/{caseId}` (`nik`, `namaPasien`, `alamat`, `rtRw`, PE contacts) is readable/listable ONLY by `isAdmin()` or verified Puskesmas/RS officers matched by facility/reporter.
-   - Public Beranda reads de-identified summaries from `/public_cases/{caseId}` (zero PII fields), `/app_settings/global`, `/portal_logos`, `/media_items`, `/kabupaten_kota`, `/wilayah_kecamatan`, `/wilayah_kelurahan`, `/puskesmas`, and `/sync_manifest/state`.
+   - Public Beranda reads de-identified summaries from `/public_cases/{caseId}` (zero PII fields), `/app_settings/global`, `/portal_logos`, `/media_items`, `/kabupaten_kota`, `/wilayah_kecamatan`, `/wilayah_kelurahan`, `/puskesmas`, and `/sync_manifest/state`, with `allow list` strictly bounded via `request.query.limit <= MAX` (or `isAdmin()`).
 3. **Referential & Temporal Integrity**:
    - On `/cases/{caseId}` and `/public_cases/{caseId}` create, `reportedByUserId == request.auth.uid`, `createdAt == request.time`, `updatedAt == request.time`, and referenced `/puskesmas/{puskesmasId}` must exist.
    - Non-admin case updates are locked once `verificationStatus == 'Terverifikasi'` (Terminal State Locking) and cannot mutate `reportedByUserId`, `createdAt`, `puskesmasId`, or escalate `verificationStatus` to `'Terverifikasi'`.

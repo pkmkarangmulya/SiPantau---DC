@@ -329,6 +329,12 @@ export function useDbdStore() {
   stateRef.current = state;
   const seedAttemptedForUidRef = useRef<string | null>(null);
 
+  useEffect(() => {
+    const handleClear = () => setFirebaseError(null);
+    window.addEventListener('firebase-error-reset', handleClear);
+    return () => window.removeEventListener('firebase-error-reset', handleClear);
+  }, []);
+
   if (firebaseError) {
     throw firebaseError;
   }

@@ -23,6 +23,7 @@ service cloud.firestore {
 
     function isVerifiedUser() {
       return isSignedIn()
+        && request.auth.token.email is string
         && request.auth.token.email != null
         && request.auth.token.email_verified == true;
     }
@@ -54,7 +55,7 @@ service cloud.firestore {
 
     function isBootstrappedAdmin() {
       return isVerifiedUser()
-        && request.auth.token.email == 'rizkinurul71@gmail.com';
+        && request.auth.token.email.lower() == 'rizkinurul71@gmail.com';
     }
 
     function isAdmin() {
@@ -566,11 +567,11 @@ service cloud.firestore {
       allow delete: if isValidId(userId) && isAdmin();
     }
 
-    // Puskesmas & Rumah Sakit Master Units (Public read for Beranda map & facility stats)
+    // Puskesmas & Rumah Sakit Master Units (Non-PII — bounded list for Beranda & facility stats)
     match /puskesmas/{puskesmasId} {
       allow get: if isValidId(puskesmasId);
-      allow list: if existing().kabupatenKotaId is string
-        && existing().kecamatanId is string;
+      allow list: if isAdmin()
+        || (request.query.limit != null && request.query.limit <= 150);
       allow create: if isValidId(puskesmasId)
         && isVerifiedUser()
         && isValidPuskesmasUnit(incoming())
@@ -599,10 +600,11 @@ service cloud.firestore {
       allow delete: if isValidId(puskesmasId) && isAdmin();
     }
 
-    // Wilayah Kabupaten / Kota (Non-PII geographic baseline)
+    // Wilayah Kabupaten / Kota (Non-PII geographic baseline — bounded query list)
     match /kabupaten_kota/{kabId} {
       allow get: if isValidId(kabId);
-      allow list: if existing().code is string && existing().population is number;
+      allow list: if isAdmin()
+        || (request.query.limit != null && request.query.limit <= 50);
       allow create: if isValidId(kabId)
         && isAdmin()
         && isValidWilayahKabupaten(incoming())
@@ -619,10 +621,11 @@ service cloud.firestore {
       allow delete: if isValidId(kabId) && isAdmin();
     }
 
-    // Wilayah Kecamatan (Non-PII geographic baseline)
+    // Wilayah Kecamatan (Non-PII geographic baseline — bounded query list)
     match /wilayah_kecamatan/{kecamatanId} {
       allow get: if isValidId(kecamatanId);
-      allow list: if existing().kabupatenKotaId is string && existing().population is number;
+      allow list: if isAdmin()
+        || (request.query.limit != null && request.query.limit <= 100);
       allow create: if isValidId(kecamatanId)
         && isAdmin()
         && isValidWilayahKecamatan(incoming())
@@ -639,10 +642,11 @@ service cloud.firestore {
       allow delete: if isValidId(kecamatanId) && isAdmin();
     }
 
-    // Wilayah Desa & Kelurahan (Non-PII geographic baseline)
+    // Wilayah Desa & Kelurahan (Non-PII geographic baseline — bounded query list)
     match /wilayah_kelurahan/{kelurahanId} {
       allow get: if isValidId(kelurahanId);
-      allow list: if existing().kabupatenKotaId is string && existing().population is number;
+      allow list: if isAdmin()
+        || (request.query.limit != null && request.query.limit <= 500);
       allow create: if isValidId(kelurahanId)
         && isVerifiedUser()
         && isValidWilayahKelurahan(incoming())
@@ -794,13 +798,15 @@ service cloud.firestore {
         );
     }
 
-    // De-Identified Public Case Summaries (Zero Patient PII — synced with /cases)
+    // De-Identified Public Case Summaries (Zero Patient PII — bounded query list)
     match /public_cases/{caseId} {
       allow get: if isValidId(caseId)
-        && existing().tahun >= 2000
-        && existing().verificationStatus in ['Menunggu Verifikasi', 'Terverifikasi', 'Perlu Revisi'];
-      allow list: if existing().tahun >= 2000
-        && existing().verificationStatus in ['Menunggu Verifikasi', 'Terverifikasi', 'Perlu Revisi'];
+        && (isAdmin()
+            || resource == null
+            || (existing().tahun >= 2000
+                && existing().verificationStatus in ['Menunggu Verifikasi', 'Terverifikasi', 'Perlu Revisi']));
+      allow list: if isAdmin()
+        || (request.query.limit != null && request.query.limit <= 250);
       allow create: if isValidId(caseId)
         && isVerifiedUser()
         && isValidPublicCaseSummary(incoming())
@@ -888,10 +894,12 @@ service cloud.firestore {
         );
     }
 
-    // Media Content Items (Program & Berita — public gallery on Beranda)
+    // Media Content Items (Program & Berita — bounded public gallery on Beranda)
     match /media_items/{mediaId} {
-      allow get: if isValidId(mediaId) && existing().type in ['program', 'berita'];
-      allow list: if existing().type in ['program', 'berita'];
+      allow get: if isValidId(mediaId)
+        && (isAdmin() || resource == null || existing().type in ['program', 'berita']);
+      allow list: if isAdmin()
+        || (request.query.limit != null && request.query.limit <= 100);
       allow create: if isValidId(mediaId)
         && isAdmin()
         && isValidMediaContent(incoming())
@@ -937,10 +945,11 @@ service cloud.firestore {
       allow delete: if isValidId(settingId) && settingId == 'global' && isAdmin();
     }
 
-    // Scoped Portal Header Logos
+    // Scoped Portal Header Logos (Non-PII — bounded query list)
     match /portal_logos/{logoId} {
       allow get: if isValidId(logoId);
-      allow list: if existing().scopeKey is string && existing().imageUrl is string;
+      allow list: if isAdmin()
+        || (request.query.limit != null && request.query.limit <= 150);
       allow create: if isValidId(logoId)
         && isAdmin()
         && isValidPortalLogo(incoming())
@@ -985,7 +994,9 @@ service cloud.firestore {
     match /account_invites/{inviteId} {
       allow get: if isValidId(inviteId)
         && isVerifiedUser()
-        && (isAdmin() || existing().email == request.auth.token.email);
+        && (isAdmin()
+            || resource == null
+            || (existing().email is string && existing().email.lower() == request.auth.token.email.lower()));
       allow list: if isAdmin();
       allow create: if isValidId(inviteId)
         && isAdmin()

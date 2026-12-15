@@ -814,7 +814,7 @@ service cloud.firestore {
         && incoming().reportedByUserId == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && existsAfter(/databases/$(database)/documents/cases/$(caseId))
+        && (isAdmin() || existsAfter(/databases/$(database)/documents/cases/$(caseId)))
         && (
           isAdmin()
           || ((incoming().puskesmasId == getUserPuskesmasId() || getUserRole() == 'rumah_sakit')

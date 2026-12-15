@@ -929,149 +929,179 @@ export async function seedInitialFirestoreIfNeeded(
     handleFirestoreError(err, OperationType.WRITE, 'seed_stage1');
   }
 
-  // Batch Stage 2: Cases + Public Cases + Media + Officer Roster + Settings + Portal Logos
-  try {
-    // Detect already-existing immutable-createdAt docs so retries/resets use updateDoc instead of overwriting createdAt
-    const [existingCasesSnap, existingPubSnap, existingMediaSnap] =
-      await Promise.all([
-        getDocs(query(collection(db, 'cases'), limit(250))).catch(() => null),
-        getDocs(query(collection(db, 'public_cases'), limit(250))).catch(() => null),
-        getDocs(query(collection(db, 'media_items'), limit(100))).catch(() => null),
-      ]);
+  // Batch Stage 2: Commit each collection in small deduplicated batches for clear diagnostics & rule-budget safety
+  const commitStage2Collection = async (
+    label: string,
+    ops: BatchWriteOp[]
+  ): Promise<void> => {
+    if (ops.length === 0) return;
+    try {
+      await commitChunkedBatchSets(ops, 50);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `seed_stage2/${label}`);
+    }
+  };
 
-    const existingCaseIds = new Set(existingCasesSnap?.docs.map((d) => d.id) ?? []);
-    const existingPubIds = new Set(existingPubSnap?.docs.map((d) => d.id) ?? []);
-    const existingMediaIds = new Set(existingMediaSnap?.docs.map((d) => d.id) ?? []);
+  // Detect already-existing immutable-createdAt docs so retries/resets use updateDoc instead of overwriting createdAt
+  const [existingCasesSnap, existingPubSnap, existingMediaSnap] =
+    await Promise.all([
+      getDocs(query(collection(db, 'cases'), limit(250))).catch(() => null),
+      getDocs(query(collection(db, 'public_cases'), limit(250))).catch(() => null),
+      getDocs(query(collection(db, 'media_items'), limit(100))).catch(() => null),
+    ]);
 
-    const stage2Ops: BatchWriteOp[] = [];
+  const existingCaseIds = new Set(existingCasesSnap?.docs.map((d) => d.id) ?? []);
+  const existingPubIds = new Set(existingPubSnap?.docs.map((d) => d.id) ?? []);
+  const existingMediaIds = new Set(existingMediaSnap?.docs.map((d) => d.id) ?? []);
 
-    payload.cases.forEach((c) => {
-      const docId = sanitizeId(c.id);
-      const caseFields = buildCaseFirestoreUpdatableFields({ ...c, id: docId }, true);
-      if (existingCaseIds.has(docId)) {
-        stage2Ops.push({
-          ref: doc(db, 'cases', docId),
-          mode: 'update',
-          data: caseFields,
-        });
-      } else {
-        stage2Ops.push({
-          ref: doc(db, 'cases', docId),
-          mode: 'set',
-          data: {
-            id: docId,
-            noRegister: truncateNonEmpty(c.noRegister, 64, 'DBD-2026-0001'),
-            reportedByUserId: uid,
-            reportedByName: truncateNonEmpty(
-              c.reportedByName || session.profile.displayName || 'Administrator',
-              120,
-              'Administrator'
-            ),
-            ...caseFields,
-            createdAt: serverTimestamp(),
-          },
-        });
-      }
-      knownIds.cases.add(docId);
-
-      const pubFields = buildPublicCaseSummaryUpdatableFields(
-        { ...c, id: docId },
-        true
-      );
-      if (existingPubIds.has(docId)) {
-        stage2Ops.push({
-          ref: doc(db, 'public_cases', docId),
-          mode: 'update',
-          data: pubFields,
-        });
-      } else {
-        stage2Ops.push({
-          ref: doc(db, 'public_cases', docId),
-          mode: 'set',
-          data: {
-            id: docId,
-            reportedByUserId: uid,
-            ...pubFields,
-            createdAt: serverTimestamp(),
-          },
-        });
-      }
-      knownIds.publicCases.add(docId);
-    });
-
-    payload.mediaItems.forEach((m) => {
-      const docId = sanitizeId(m.id);
-      const mediaFields = buildMediaFirestoreFields({ ...m, id: docId });
-      if (existingMediaIds.has(docId)) {
-        stage2Ops.push({
-          ref: doc(db, 'media_items', docId),
-          mode: 'update',
-          data: mediaFields,
-        });
-      } else {
-        stage2Ops.push({
-          ref: doc(db, 'media_items', docId),
-          mode: 'set',
-          data: {
-            id: docId,
-            ownerId: uid,
-            ...mediaFields,
-            createdAt: serverTimestamp(),
-          },
-        });
-      }
-      knownIds.media.add(docId);
-    });
-
-    payload.accounts.forEach((acc) => {
-      if (acc.id === session.firebaseUser.uid) return;
-      const docId = sanitizeId(acc.id);
-      stage2Ops.push({
-        ref: doc(db, 'officer_accounts', docId),
+  // 2a. Cases + 2b. Public Cases
+  const caseOpsMap = new Map<string, BatchWriteOp>();
+  const pubCaseOpsMap = new Map<string, BatchWriteOp>();
+  payload.cases.forEach((c) => {
+    const docId = sanitizeId(c.id);
+    const caseFields = buildCaseFirestoreUpdatableFields({ ...c, id: docId }, true);
+    if (existingCaseIds.has(docId)) {
+      caseOpsMap.set(docId, {
+        ref: doc(db, 'cases', docId),
+        mode: 'update',
+        data: caseFields,
+      });
+    } else {
+      caseOpsMap.set(docId, {
+        ref: doc(db, 'cases', docId),
+        mode: 'set',
         data: {
           id: docId,
-          ...buildOfficerAccountUpdatableFields(acc),
+          noRegister: truncateNonEmpty(c.noRegister, 64, 'DBD-2026-0001'),
+          reportedByUserId: uid,
+          reportedByName: truncateNonEmpty(
+            c.reportedByName || session.profile.displayName || 'Administrator',
+            120,
+            'Administrator'
+          ),
+          ...caseFields,
+          createdAt: serverTimestamp(),
         },
       });
-      knownIds.officerAccounts.add(docId);
+    }
+    knownIds.cases.add(docId);
 
-      const inviteId = emailToInviteId(acc.email);
-      stage2Ops.push({
-        ref: doc(db, 'account_invites', inviteId),
+    const pubFields = buildPublicCaseSummaryUpdatableFields(
+      { ...c, id: docId },
+      true
+    );
+    if (existingPubIds.has(docId)) {
+      pubCaseOpsMap.set(docId, {
+        ref: doc(db, 'public_cases', docId),
+        mode: 'update',
+        data: pubFields,
+      });
+    } else {
+      pubCaseOpsMap.set(docId, {
+        ref: doc(db, 'public_cases', docId),
+        mode: 'set',
         data: {
-          id: inviteId,
-          ...buildAccountInviteUpdatableFields(acc),
+          id: docId,
+          reportedByUserId: uid,
+          ...pubFields,
+          createdAt: serverTimestamp(),
         },
       });
-      knownIds.accountInvites.add(inviteId);
-    });
+    }
+    knownIds.publicCases.add(docId);
+  });
 
-    Object.entries(payload.portalLogos).forEach(([scopeKey, imageUrl]) => {
-      const trimmed = truncateBounded(imageUrl, 700_000, '');
-      if (!trimmed) return;
-      const cleanScope = sanitizeId(scopeKey, 'dinkes');
-      stage2Ops.push({
-        ref: doc(db, 'portal_logos', cleanScope),
+  await commitStage2Collection('cases', Array.from(caseOpsMap.values()));
+  await commitStage2Collection('public_cases', Array.from(pubCaseOpsMap.values()));
+
+  // 2c. Media Items
+  const mediaOpsMap = new Map<string, BatchWriteOp>();
+  payload.mediaItems.forEach((m) => {
+    const docId = sanitizeId(m.id);
+    const mediaFields = buildMediaFirestoreFields({ ...m, id: docId });
+    if (existingMediaIds.has(docId)) {
+      mediaOpsMap.set(docId, {
+        ref: doc(db, 'media_items', docId),
+        mode: 'update',
+        data: mediaFields,
+      });
+    } else {
+      mediaOpsMap.set(docId, {
+        ref: doc(db, 'media_items', docId),
+        mode: 'set',
         data: {
-          scopeKey: cleanScope,
-          imageUrl: trimmed,
-          updatedByUid: uid,
-          updatedAt: serverTimestamp(),
+          id: docId,
+          ownerId: uid,
+          ...mediaFields,
+          createdAt: serverTimestamp(),
         },
       });
-      knownIds.portalLogos.add(cleanScope);
-    });
+    }
+    knownIds.media.add(docId);
+  });
+  await commitStage2Collection('media_items', Array.from(mediaOpsMap.values()));
 
-    stage2Ops.push({
+  // 2d. Officer Accounts + 2e. Account Invites
+  const officerOpsMap = new Map<string, BatchWriteOp>();
+  const inviteOpsMap = new Map<string, BatchWriteOp>();
+  payload.accounts.forEach((acc) => {
+    if (acc.id === session.firebaseUser.uid) return;
+    const docId = sanitizeId(acc.id);
+    officerOpsMap.set(docId, {
+      ref: doc(db, 'officer_accounts', docId),
+      data: {
+        id: docId,
+        ...buildOfficerAccountUpdatableFields(acc),
+      },
+    });
+    knownIds.officerAccounts.add(docId);
+
+    const inviteId = emailToInviteId(acc.email);
+    inviteOpsMap.set(inviteId, {
+      ref: doc(db, 'account_invites', inviteId),
+      data: {
+        id: inviteId,
+        ...buildAccountInviteUpdatableFields(acc),
+      },
+    });
+    knownIds.accountInvites.add(inviteId);
+  });
+  await commitStage2Collection(
+    'officer_accounts',
+    Array.from(officerOpsMap.values())
+  );
+  await commitStage2Collection(
+    'account_invites',
+    Array.from(inviteOpsMap.values())
+  );
+
+  // 2f. Portal Logos
+  const logoOpsMap = new Map<string, BatchWriteOp>();
+  Object.entries(payload.portalLogos).forEach(([scopeKey, imageUrl]) => {
+    const trimmed = truncateBounded(imageUrl, 700_000, '');
+    if (!trimmed) return;
+    const cleanScope = sanitizeId(scopeKey, 'dinkes');
+    logoOpsMap.set(cleanScope, {
+      ref: doc(db, 'portal_logos', cleanScope),
+      data: {
+        scopeKey: cleanScope,
+        imageUrl: trimmed,
+        updatedByUid: uid,
+        updatedAt: serverTimestamp(),
+      },
+    });
+    knownIds.portalLogos.add(cleanScope);
+  });
+  await commitStage2Collection('portal_logos', Array.from(logoOpsMap.values()));
+
+  // 2g. Global App Settings
+  await commitStage2Collection('app_settings', [
+    {
       ref: doc(db, 'app_settings', 'global'),
       data: buildAppSettingsFirestoreFields(payload.systemSettings, uid),
-    });
-    knownIds.appSettings = true;
-
-    await commitChunkedBatchSets(stage2Ops);
-  } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, 'seed_stage2');
-  }
+    },
+  ]);
+  knownIds.appSettings = true;
 
   // Stage 3: Finalize Cloud Manifest Singleton
   try {

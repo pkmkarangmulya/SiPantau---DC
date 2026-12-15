@@ -88,7 +88,7 @@ const MODULE_META: Record<string, ModuleNavMeta> = {
     breadcrumb: 'Program DBD / Ringkasan Program',
     subtitle:
       'Pemantauan kasus, indikator epidemiologi (IR & CFR), dan cakupan Penyelidikan Epidemiologi.',
-    allowedRoles: ['dinkes', 'puskesmas'],
+    allowedRoles: ['dinkes', 'puskesmas', 'rumah_sakit'],
   },
   room_puskesmas: {
     id: 'room_puskesmas',
@@ -104,7 +104,14 @@ const MODULE_META: Record<string, ModuleNavMeta> = {
     breadcrumb: 'Program DBD / Data Kasus & Input',
     subtitle:
       'Pencatatan kasus klinis, hasil laboratorium (NS1/Trombosit), dan verifikasi laporan.',
-    allowedRoles: ['dinkes', 'puskesmas'],
+    allowedRoles: ['dinkes', 'puskesmas', 'rumah_sakit'],
+  },
+  monitoring: {
+    id: 'monitoring',
+    title: 'Monitoring Kasus',
+    breadcrumb: 'Program DBD / Monitoring Kasus',
+    subtitle: '',
+    allowedRoles: ['dinkes', 'puskesmas', 'rumah_sakit'],
   },
   recap: {
     id: 'recap',
@@ -112,7 +119,7 @@ const MODULE_META: Record<string, ModuleNavMeta> = {
     breadcrumb: 'Program DBD / Rekapitulasi Wilayah',
     subtitle:
       'Analisis beban kasus, Incidence Rate (IR per 100.000), CFR, dan cakupan PE per wilayah.',
-    allowedRoles: ['dinkes', 'puskesmas'],
+    allowedRoles: ['dinkes', 'puskesmas', 'rumah_sakit'],
   },
   vector: {
     id: 'vector',
@@ -120,7 +127,7 @@ const MODULE_META: Record<string, ModuleNavMeta> = {
     breadcrumb: 'Program DBD / PE & Kontrol Vektor',
     subtitle:
       'Pemantauan tindak lanjut 1x24 jam pasca laporan kasus, capaian ABJ, dan fogging fokus.',
-    allowedRoles: ['dinkes', 'puskesmas'],
+    allowedRoles: ['dinkes', 'puskesmas', 'rumah_sakit'],
   },
   export: {
     id: 'export',
@@ -128,7 +135,7 @@ const MODULE_META: Record<string, ModuleNavMeta> = {
     breadcrumb: 'Program DBD / Ekspor Laporan (Excel & PDF)',
     subtitle:
       'Penyusunan workbook Excel (.xlsx) serta pencetakan laporan PDF resmi lengkap dengan Titimangsa Kepala Puskesmas & Programer DBD.',
-    allowedRoles: ['dinkes', 'puskesmas'],
+    allowedRoles: ['dinkes', 'puskesmas', 'rumah_sakit'],
   },
   puskesmas_list: {
     id: 'puskesmas_list',
@@ -160,7 +167,15 @@ const MODULE_META: Record<string, ModuleNavMeta> = {
     breadcrumb: 'Program DBD / Master Wilayah & Akun',
     subtitle:
       'Master wilayah Provinsi Jawa Barat (Kab/Kota hingga Desa/Kelurahan), proyeksi penduduk, dan manajemen akun petugas.',
-    allowedRoles: ['dinkes', 'puskesmas'],
+    allowedRoles: ['dinkes', 'puskesmas', 'rumah_sakit'],
+  },
+  dinkes_profile: {
+    id: 'dinkes_profile',
+    title: 'Profil Dinkes',
+    breadcrumb: 'Program DBD / Profil Dinkes',
+    subtitle:
+      'Kelola identitas instansi Dinas Kesehatan, profil petugas administrator, dan keamanan kata sandi.',
+    allowedRoles: ['dinkes'],
   },
   settings_system: {
     id: 'settings_system',
@@ -177,6 +192,7 @@ const SETTINGS_SUB_META: Record<string, { id: string; title: string }> = {
   home: { id: 'home', title: 'Halaman Beranda' },
   dinkes_page: { id: 'dinkes_page', title: 'Setting Halaman Dinkes' },
   puskesmas_page: { id: 'puskesmas_page', title: 'Setting Halaman Puskesmas' },
+  rs_page: { id: 'rs_page', title: 'Setting Halaman RS' },
   login_form: { id: 'login_form', title: 'Form Login' },
   header: { id: 'header', title: 'Top Header Bar' },
 };
@@ -184,6 +200,7 @@ const SETTINGS_SUB_META: Record<string, { id: string; title: string }> = {
 const MASTER_SUB_META: Record<string, { id: string; title: string }> = {
   wilayah: { id: 'wilayah', title: 'Master Wilayah' },
   akun: { id: 'akun', title: 'Data Akun' },
+  profil_dinkes: { id: 'profil_dinkes', title: 'Profil Dinkes' },
 };
 
 const PUBLIC_META: Record<string, { id: string; title: string; subtitle: string }> = {
@@ -431,7 +448,9 @@ async function startServer() {
     const customTitle =
       moduleId === 'master' && role === 'puskesmas'
         ? 'Profil Unit, Akun & Sandi'
-        : meta.title;
+        : moduleId === 'master' && role === 'rumah_sakit'
+          ? 'Profil RS, Akun & Sandi'
+          : meta.title;
 
     const subMeta =
       moduleId === 'settings_system' && rawSub

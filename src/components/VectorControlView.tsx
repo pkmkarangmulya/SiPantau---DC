@@ -8,12 +8,14 @@ import {
   Kelurahan,
   Puskesmas,
   PuskesmasPageSettings,
+  RsPageSettings,
   UserRole,
 } from '../types/dbd';
 import { formatDateId, formatDecimalId } from '../utils/epidemiology';
 import {
   DEFAULT_DINKES_PAGE_SETTINGS,
   DEFAULT_PUSKESMAS_PAGE_SETTINGS,
+  DEFAULT_RS_PAGE_SETTINGS,
 } from '../utils/themeRegistry';
 
 interface VectorControlViewProps {
@@ -25,6 +27,7 @@ interface VectorControlViewProps {
   kelurahanList: Kelurahan[];
   dinkesSettings?: DinkesPageSettings;
   puskesmasSettings?: PuskesmasPageSettings;
+  rsSettings?: RsPageSettings;
   onEditCase: (dbdCase: DbdCase) => void;
   onBackToDinkes?: () => void;
 }
@@ -38,10 +41,12 @@ export function VectorControlView({
   kelurahanList,
   dinkesSettings = DEFAULT_DINKES_PAGE_SETTINGS,
   puskesmasSettings = DEFAULT_PUSKESMAS_PAGE_SETTINGS,
+  rsSettings = DEFAULT_RS_PAGE_SETTINGS,
   onEditCase,
   onBackToDinkes,
 }: VectorControlViewProps) {
-  const cfg = userRole === 'dinkes' ? dinkesSettings : puskesmasSettings;
+  const unitCfg = userRole === 'rumah_sakit' ? rsSettings : puskesmasSettings;
+  const cfg = userRole === 'dinkes' ? dinkesSettings : unitCfg;
   const [filterPe, setFilterPe] = useState<'all' | 'Belum PE' | 'abj-low'>('all');
   const [filterKab, setFilterKab] = useState<string>('all');
 
@@ -121,7 +126,7 @@ export function VectorControlView({
             className="self-start px-4 py-2 text-sm font-semibold bg-kemenkes-50 hover:bg-kemenkes-100 border border-kemenkes-200 text-kemenkes-900 rounded-xl transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 shadow-xs"
           >
             <Home className="w-4 h-4 text-kemenkes-700" />
-            <span>{puskesmasSettings.homeButtonLabel}</span>
+            <span>{unitCfg.homeButtonLabel}</span>
           </button>
         )}
       </div>

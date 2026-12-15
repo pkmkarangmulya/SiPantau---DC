@@ -225,6 +225,7 @@ export function DinkesPageSettingsPanel({
                     draft.navVector,
                     draft.navExport,
                     draft.navPuskesmasList,
+                    draft.navDinkesProfile || 'Profil Dinkes',
                     draft.navMaster,
                     draft.navSettings,
                   ].map((item, i) => (
@@ -307,6 +308,11 @@ export function DinkesPageSettingsPanel({
                   onChange={(v) => setField('navCases', v)}
                 />
                 <FieldInput
+                  label="Menu Monitoring Kasus"
+                  value={draft.navMonitoring || 'Monitoring Kasus'}
+                  onChange={(v) => setField('navMonitoring', v)}
+                />
+                <FieldInput
                   label="Menu Rekapitulasi"
                   value={draft.navRecap}
                   onChange={(v) => setField('navRecap', v)}
@@ -325,6 +331,11 @@ export function DinkesPageSettingsPanel({
                   label="Menu Daftar Puskesmas"
                   value={draft.navPuskesmasList}
                   onChange={(v) => setField('navPuskesmasList', v)}
+                />
+                <FieldInput
+                  label="Menu Profil Dinkes"
+                  value={draft.navDinkesProfile || 'Profil Dinkes'}
+                  onChange={(v) => setField('navDinkesProfile', v)}
                 />
                 <FieldInput
                   label="Menu Master Wilayah"

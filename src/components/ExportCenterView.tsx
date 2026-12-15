@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { Download, FileSpreadsheet, Home, Printer } from 'lucide-react';
+import { Download, FileSpreadsheet, Home, Printer, Eye } from 'lucide-react';
+import { ExportPreviewModal } from './ExportPreviewModal';
 import {
   DbdCase,
   DinkesPageSettings,
@@ -8,6 +9,7 @@ import {
   Kelurahan,
   Puskesmas,
   PuskesmasPageSettings,
+  RsPageSettings,
   UserAccount,
   VerificationStatus,
 } from '../types/dbd';
@@ -25,6 +27,7 @@ import {
 import {
   DEFAULT_DINKES_PAGE_SETTINGS,
   DEFAULT_PUSKESMAS_PAGE_SETTINGS,
+  DEFAULT_RS_PAGE_SETTINGS,
 } from '../utils/themeRegistry';
 
 interface ExportCenterViewProps {
@@ -37,6 +40,7 @@ interface ExportCenterViewProps {
   kelurahanList: Kelurahan[];
   dinkesSettings?: DinkesPageSettings;
   puskesmasSettings?: PuskesmasPageSettings;
+  rsSettings?: RsPageSettings;
   onBackToDinkes?: () => void;
 }
 
@@ -50,32 +54,39 @@ export function ExportCenterView({
   kelurahanList,
   dinkesSettings = DEFAULT_DINKES_PAGE_SETTINGS,
   puskesmasSettings = DEFAULT_PUSKESMAS_PAGE_SETTINGS,
+  rsSettings = DEFAULT_RS_PAGE_SETTINGS,
   onBackToDinkes,
 }: ExportCenterViewProps) {
-  const cfg =
-    currentUser.role === 'dinkes' ? dinkesSettings : puskesmasSettings;
+  const isDinkes = currentUser.role === 'dinkes';
+  const isPkm = currentUser.role === 'puskesmas';
+  const isRs = currentUser.role === 'rumah_sakit';
+  const unitCfg = isRs ? rsSettings : puskesmasSettings;
+  const cfg = isDinkes ? dinkesSettings : unitCfg;
+  const rsKabId = currentUser.kabupatenKotaId || 'kab-3205';
+
   const [selectedMonth, setSelectedMonth] = useState<number>(0);
   const [selectedKab, setSelectedKab] = useState<string>('all');
   const [selectedKec, setSelectedKec] = useState<string>('all');
   const [selectedVerif, setSelectedVerif] = useState<'all' | VerificationStatus>(
     'all'
   );
-  const [includeRecapKab, setIncludeRecapKab] = useState(
-    currentUser.role === 'dinkes'
-  );
-  const [includeRecapKec, setIncludeRecapKec] = useState(
-    currentUser.role === 'dinkes'
-  );
+  const [includeRecapKab, setIncludeRecapKab] = useState(isDinkes);
+  const [includeRecapKec, setIncludeRecapKec] = useState(isDinkes || isRs);
   const [includeRecapPkm, setIncludeRecapPkm] = useState(true);
   const [includeRecapKel, setIncludeRecapKel] = useState(true);
   const [includeCases, setIncludeCases] = useState(true);
   const [includePe, setIncludePe] = useState(true);
+  const [includeBulanan, setIncludeBulanan] = useState(true);
+  const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const [exportMessage, setExportMessage] = useState<string | null>(null);
 
   const availableKecamatan = useMemo(() => {
+    if (isRs) {
+      return kecamatanList.filter((k) => k.kabupatenKotaId === rsKabId);
+    }
     if (selectedKab === 'all') return kecamatanList;
     return kecamatanList.filter((k) => k.kabupatenKotaId === selectedKab);
-  }, [kecamatanList, selectedKab]);
+  }, [kecamatanList, selectedKab, isRs, rsKabId]);
 
   const filteredCases = useMemo(() => {
     return scopedCases.filter((c) => {
@@ -92,18 +103,25 @@ export function ExportCenterView({
   }, [scopedCases, selectedMonth, selectedKab, selectedKec, selectedVerif]);
 
   const scopedKabupaten = useMemo(() => {
-    if (currentUser.role === 'puskesmas' && currentUser.kabupatenKotaId) {
-      return kabupatenKotaList.filter((k) => k.id === currentUser.kabupatenKotaId);
+    if ((isPkm || isRs) && (currentUser.kabupatenKotaId || isRs)) {
+      const targetKab = currentUser.kabupatenKotaId || rsKabId;
+      return kabupatenKotaList.filter((k) => k.id === targetKab);
     }
     if (selectedKab !== 'all') {
       return kabupatenKotaList.filter((k) => k.id === selectedKab);
     }
     return kabupatenKotaList;
-  }, [currentUser, kabupatenKotaList, selectedKab]);
+  }, [currentUser.kabupatenKotaId, isPkm, isRs, rsKabId, kabupatenKotaList, selectedKab]);
 
   const scopedKecamatan = useMemo(() => {
-    if (currentUser.role === 'puskesmas' && currentUser.kecamatanId) {
+    if (isPkm && currentUser.kecamatanId) {
       return kecamatanList.filter((k) => k.id === currentUser.kecamatanId);
+    }
+    if (isRs) {
+      if (selectedKec !== 'all') {
+        return kecamatanList.filter((k) => k.id === selectedKec);
+      }
+      return kecamatanList.filter((k) => k.kabupatenKotaId === rsKabId);
     }
     if (selectedKec !== 'all') {
       return kecamatanList.filter((k) => k.id === selectedKec);
@@ -112,11 +130,20 @@ export function ExportCenterView({
       return kecamatanList.filter((k) => k.kabupatenKotaId === selectedKab);
     }
     return kecamatanList;
-  }, [currentUser, kecamatanList, selectedKab, selectedKec]);
+  }, [currentUser.kecamatanId, isPkm, isRs, rsKabId, kecamatanList, selectedKab, selectedKec]);
 
   const scopedPuskesmas = useMemo(() => {
-    if (currentUser.role === 'puskesmas' && currentUser.puskesmasId) {
+    if (isPkm && currentUser.puskesmasId) {
       return puskesmasList.filter((p) => p.id === currentUser.puskesmasId);
+    }
+    if (isRs) {
+      const base = puskesmasList.filter(
+        (p) => p.kabupatenKotaId === rsKabId && p.facilityType !== 'rs_klinik'
+      );
+      if (selectedKec !== 'all') {
+        return base.filter((p) => p.kecamatanId === selectedKec);
+      }
+      return base;
     }
     if (selectedKec !== 'all') {
       return puskesmasList.filter((p) => p.kecamatanId === selectedKec);
@@ -125,11 +152,17 @@ export function ExportCenterView({
       return puskesmasList.filter((p) => p.kabupatenKotaId === selectedKab);
     }
     return puskesmasList;
-  }, [currentUser, puskesmasList, selectedKab, selectedKec]);
+  }, [currentUser.puskesmasId, isPkm, isRs, rsKabId, puskesmasList, selectedKab, selectedKec]);
 
   const scopedKelurahan = useMemo(() => {
-    if (currentUser.role === 'puskesmas' && currentUser.puskesmasId) {
+    if (isPkm && currentUser.puskesmasId) {
       return kelurahanList.filter((k) => k.puskesmasId === currentUser.puskesmasId);
+    }
+    if (isRs) {
+      if (selectedKec !== 'all') {
+        return kelurahanList.filter((k) => k.kecamatanId === selectedKec);
+      }
+      return kelurahanList.filter((k) => k.kabupatenKotaId === rsKabId);
     }
     if (selectedKec !== 'all') {
       return kelurahanList.filter((k) => k.kecamatanId === selectedKec);
@@ -138,7 +171,7 @@ export function ExportCenterView({
       return kelurahanList.filter((k) => k.kabupatenKotaId === selectedKab);
     }
     return kelurahanList;
-  }, [currentUser, kelurahanList, selectedKab, selectedKec]);
+  }, [currentUser.puskesmasId, isPkm, isRs, rsKabId, kelurahanList, selectedKab, selectedKec]);
 
   const recapKab = useMemo(
     () =>
@@ -195,6 +228,21 @@ export function ExportCenterView({
   const monthLabel =
     BULAN_OPTIONS.find((b) => b.value === selectedMonth)?.label || 'Semua Bulan';
 
+  const myPuskesmas = useMemo(
+    () => puskesmasList.find((p) => p.id === currentUser.puskesmasId) ?? null,
+    [puskesmasList, currentUser.puskesmasId]
+  );
+
+  const scopeLabel = useMemo(() => {
+    return isPkm || isRs
+      ? myPuskesmas?.name || currentUser.unitName
+      : selectedKec !== 'all'
+        ? `Kecamatan ${kecamatanList.find((k) => k.id === selectedKec)?.name ?? ''}`
+        : selectedKab !== 'all'
+          ? kabupatenKotaList.find((k) => k.id === selectedKab)?.name ?? 'Jawa Barat'
+          : `Seluruh Provinsi Jawa Barat (${kabupatenKotaList.length} Kab/Kota)`;
+  }, [isPkm, isRs, myPuskesmas, currentUser.unitName, selectedKec, kecamatanList, selectedKab, kabupatenKotaList]);
+
   const handleDownload = () => {
     if (
       !includeRecapKab &&
@@ -208,17 +256,8 @@ export function ExportCenterView({
       return;
     }
 
-    const scopeLabel =
-      currentUser.role === 'puskesmas'
-        ? currentUser.unitName
-        : selectedKec !== 'all'
-          ? `Kecamatan ${kecamatanList.find((k) => k.id === selectedKec)?.name ?? ''}`
-          : selectedKab !== 'all'
-            ? kabupatenKotaList.find((k) => k.id === selectedKab)?.name ?? 'Jawa Barat'
-            : `Seluruh Provinsi Jawa Barat (${kabupatenKotaList.length} Kab/Kota)`;
-
     const slug =
-      currentUser.role === 'puskesmas'
+      isPkm || isRs
         ? currentUser.unitName.toLowerCase().replace(/\s+/g, '_')
         : 'dinkes_jabar';
 
@@ -253,11 +292,6 @@ export function ExportCenterView({
     );
   };
 
-  const myPuskesmas = useMemo(
-    () => puskesmasList.find((p) => p.id === currentUser.puskesmasId) ?? null,
-    [puskesmasList, currentUser.puskesmasId]
-  );
-
   const accountSource = rawAccount ?? currentUser;
   const titimangsa: PdfTitimangsa = useMemo(
     () => ({
@@ -267,8 +301,9 @@ export function ExportCenterView({
       nipProgramer: accountSource.nip || '-',
       namaKepalaPuskesmas: myPuskesmas?.kepalaPuskesmas || '-',
       nipKepalaPuskesmas: myPuskesmas?.nipKepalaPuskesmas || '-',
+      kepalaLabel: isRs ? 'Direktur / Pimpinan RS' : 'Kepala Puskesmas',
     }),
-    [accountSource.name, accountSource.nip, myPuskesmas]
+    [accountSource.name, accountSource.nip, myPuskesmas, isRs]
   );
 
   const handleDownloadPdf = () => {
@@ -278,23 +313,15 @@ export function ExportCenterView({
       !includeRecapPkm &&
       !includeRecapKel &&
       !includeCases &&
-      !includePe
+      !includePe &&
+      !includeBulanan
     ) {
       setExportMessage('Pilih minimal satu bagian laporan untuk dicetak ke PDF.');
       return;
     }
 
-    const scopeLabel =
-      currentUser.role === 'puskesmas'
-        ? myPuskesmas?.name || currentUser.unitName
-        : selectedKec !== 'all'
-          ? `Kecamatan ${kecamatanList.find((k) => k.id === selectedKec)?.name ?? ''}`
-          : selectedKab !== 'all'
-            ? kabupatenKotaList.find((k) => k.id === selectedKab)?.name ?? 'Jawa Barat'
-            : `Seluruh Provinsi Jawa Barat (${kabupatenKotaList.length} Kab/Kota)`;
-
     const slug =
-      currentUser.role === 'puskesmas'
+      isPkm || isRs
         ? (myPuskesmas?.name || currentUser.unitName)
             .toLowerCase()
             .replace(/\s+/g, '_')
@@ -324,6 +351,7 @@ export function ExportCenterView({
         includeRecapKelurahan: includeRecapKel,
         includeCaseDetails: includeCases,
         includePeVector: includePe,
+        includeLaporanBulananGolonganUmur: includeBulanan,
         titimangsa,
       }
     );
@@ -355,7 +383,7 @@ export function ExportCenterView({
             className="self-start px-4 py-2 text-sm font-semibold bg-kemenkes-50 hover:bg-kemenkes-100 border border-kemenkes-200 text-kemenkes-900 rounded-xl transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 shadow-xs"
           >
             <Home className="w-4 h-4 text-kemenkes-700" />
-            <span>{puskesmasSettings.homeButtonLabel}</span>
+            <span>{unitCfg.homeButtonLabel}</span>
           </button>
         )}
       </div>
@@ -391,30 +419,32 @@ export function ExportCenterView({
               </select>
             </div>
 
-            {currentUser.role === 'dinkes' && (
+            {(isDinkes || isRs) && (
               <>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Cakupan Kabupaten / Kota (Jawa Barat)
-                  </label>
-                  <select
-                    value={selectedKab}
-                    onChange={(e) => {
-                      setSelectedKab(e.target.value);
-                      setSelectedKec('all');
-                    }}
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-kemenkes-600"
-                  >
-                    <option value="all">
-                      Seluruh Provinsi Jawa Barat ({kabupatenKotaList.length} Kab/Kota)
-                    </option>
-                    {kabupatenKotaList.map((kab) => (
-                      <option key={kab.id} value={kab.id}>
-                        {kab.name}
+                {isDinkes && (
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Cakupan Kabupaten / Kota (Jawa Barat)
+                    </label>
+                    <select
+                      value={selectedKab}
+                      onChange={(e) => {
+                        setSelectedKab(e.target.value);
+                        setSelectedKec('all');
+                      }}
+                      className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-kemenkes-600"
+                    >
+                      <option value="all">
+                        Seluruh Provinsi Jawa Barat ({kabupatenKotaList.length} Kab/Kota)
                       </option>
-                    ))}
-                  </select>
-                </div>
+                      {kabupatenKotaList.map((kab) => (
+                        <option key={kab.id} value={kab.id}>
+                          {kab.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
 
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
@@ -460,28 +490,28 @@ export function ExportCenterView({
               Lembar Kerja (Worksheets) yang Disertakan:
             </div>
 
-            {currentUser.role === 'dinkes' && (
-              <>
-                <label className="flex items-center gap-2.5 text-sm text-slate-700 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={includeRecapKab}
-                    onChange={(e) => setIncludeRecapKab(e.target.checked)}
-                    className="w-4 h-4 accent-kemenkes-700 rounded"
-                  />
-                  <span>Rekap_Kabupaten_Kota ({recapKab.length} Kab/Kota)</span>
-                </label>
+            {isDinkes && (
+              <label className="flex items-center gap-2.5 text-sm text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={includeRecapKab}
+                  onChange={(e) => setIncludeRecapKab(e.target.checked)}
+                  className="w-4 h-4 accent-kemenkes-700 rounded"
+                />
+                <span>Rekap_Kabupaten_Kota ({recapKab.length} Kab/Kota)</span>
+              </label>
+            )}
 
-                <label className="flex items-center gap-2.5 text-sm text-slate-700 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={includeRecapKec}
-                    onChange={(e) => setIncludeRecapKec(e.target.checked)}
-                    className="w-4 h-4 accent-kemenkes-700 rounded"
-                  />
-                  <span>Rekap_Kecamatan ({recapKec.length} kecamatan)</span>
-                </label>
-              </>
+            {(isDinkes || isRs) && (
+              <label className="flex items-center gap-2.5 text-sm text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={includeRecapKec}
+                  onChange={(e) => setIncludeRecapKec(e.target.checked)}
+                  className="w-4 h-4 accent-kemenkes-700 rounded"
+                />
+                <span>Rekap_Kecamatan ({recapKec.length} kecamatan)</span>
+              </label>
             )}
 
             <label className="flex items-center gap-2.5 text-sm text-slate-700 cursor-pointer">
@@ -523,6 +553,16 @@ export function ExportCenterView({
               />
               <span>Monitoring_PE_Vektor ({filteredCases.length} baris PE)</span>
             </label>
+
+            <label className="flex items-center gap-2.5 text-sm text-slate-700 cursor-pointer font-semibold text-kemenkes-900">
+              <input
+                type="checkbox"
+                checked={includeBulanan}
+                onChange={(e) => setIncludeBulanan(e.target.checked)}
+                className="w-4 h-4 accent-kemenkes-700 rounded"
+              />
+              <span>Laporan_Bulanan_Golongan_Umur (Format Resmi Kemenkes)</span>
+            </label>
           </div>
 
           {exportMessage && (
@@ -531,24 +571,35 @@ export function ExportCenterView({
             </div>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div className="space-y-2.5">
             <button
               type="button"
-              onClick={handleDownload}
-              className="w-full py-2.5 px-4 bg-kemenkes-700 hover:bg-kemenkes-800 text-white text-sm font-semibold rounded-xl transition-colors flex items-center justify-center gap-2 shadow-xs"
+              onClick={() => setIsPreviewOpen(true)}
+              className="w-full py-2.5 px-4 bg-emerald-800 hover:bg-emerald-900 text-white text-sm font-semibold rounded-xl transition-colors flex items-center justify-center gap-2 shadow-xs"
             >
-              <Download className="w-4 h-4" />
-              <span>Unduh Excel (.xlsx)</span>
+              <Eye className="w-4 h-4" />
+              <span>Pratinjau Dokumen Lengkap (Preview)</span>
             </button>
 
-            <button
-              type="button"
-              onClick={handleDownloadPdf}
-              className="w-full py-2.5 px-4 bg-kemenkes-950 hover:bg-kemenkes-900 text-white text-sm font-semibold rounded-xl transition-colors flex items-center justify-center gap-2 shadow-xs"
-            >
-              <Printer className="w-4 h-4" />
-              <span>Cetak PDF (.pdf)</span>
-            </button>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={handleDownload}
+                className="w-full py-2.5 px-4 bg-kemenkes-700 hover:bg-kemenkes-800 text-white text-sm font-semibold rounded-xl transition-colors flex items-center justify-center gap-2 shadow-xs"
+              >
+                <Download className="w-4 h-4" />
+                <span>Unduh Excel (.xlsx)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleDownloadPdf}
+                className="w-full py-2.5 px-4 bg-kemenkes-950 hover:bg-kemenkes-900 text-white text-sm font-semibold rounded-xl transition-colors flex items-center justify-center gap-2 shadow-xs"
+              >
+                <Printer className="w-4 h-4" />
+                <span>Cetak PDF (.pdf)</span>
+              </button>
+            </div>
           </div>
         </div>
 
@@ -574,9 +625,11 @@ export function ExportCenterView({
                 <thead>
                   <tr className="border-b border-kemenkes-900/15 bg-kemenkes-50 text-xs font-semibold text-kemenkes-950">
                     <th className="py-2.5 px-4">
-                      {currentUser.role === 'dinkes'
+                      {isDinkes
                         ? 'Kabupaten / Kota'
-                        : 'Desa / Kelurahan'}
+                        : isRs
+                          ? 'Kecamatan'
+                          : 'Desa / Kelurahan'}
                     </th>
                     <th className="py-2.5 px-3 text-right">Kasus</th>
                     <th className="py-2.5 px-3 text-right">DBD / SSD</th>
@@ -586,7 +639,7 @@ export function ExportCenterView({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-kemenkes-900/8 text-xs sm:text-sm">
-                  {(currentUser.role === 'dinkes' ? recapKab : recapKel).map((row) => (
+                  {(isDinkes ? recapKab : isRs ? recapKec : recapKel).map((row) => (
                     <tr
                       key={row.regionId}
                       className="hover:bg-kemenkes-50/40 transition-colors"
@@ -634,7 +687,7 @@ export function ExportCenterView({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-1 text-xs text-slate-800 bg-white border border-kemenkes-200 rounded-xl p-5">
               <div className="space-y-1">
                 <div>Mengetahui,</div>
-                <div>Kepala Puskesmas</div>
+                <div>{titimangsa.kepalaLabel || 'Kepala Puskesmas'}</div>
                 <div className="h-10" aria-hidden="true" />
                 <div className="font-bold text-kemenkes-950">
                   {titimangsa.namaKepalaPuskesmas}
@@ -659,6 +712,24 @@ export function ExportCenterView({
           </div>
         </div>
       </div>
+
+      <ExportPreviewModal
+        isOpen={isPreviewOpen}
+        onClose={() => setIsPreviewOpen(false)}
+        cases={filteredCases}
+        recapKab={recapKab}
+        recapKec={recapKec}
+        recapPkm={recapPkm}
+        recapKel={recapKel}
+        kecamatanList={kecamatanList}
+        puskesmasList={puskesmasList}
+        kelurahanList={kelurahanList}
+        monthLabel={monthLabel}
+        scopeLabel={scopeLabel}
+        titimangsa={titimangsa}
+        onDownloadPdf={handleDownloadPdf}
+        onDownloadExcel={handleDownload}
+      />
     </div>
   );
 }

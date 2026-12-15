@@ -131,7 +131,12 @@ export async function resolveOrBootstrapFirebaseUser(
       profileData = {
         uid: String(d.uid || user.uid),
         displayName: String(d.displayName || user.displayName || 'Petugas'),
-        role: d.role === 'dinkes' ? 'dinkes' : 'puskesmas',
+        role:
+          d.role === 'dinkes'
+            ? 'dinkes'
+            : d.role === 'rumah_sakit'
+              ? 'rumah_sakit'
+              : 'puskesmas',
         unitName: String(d.unitName || 'Unit Layanan'),
         puskesmasId: d.puskesmasId ? String(d.puskesmasId) : '',
         kecamatanId: d.kecamatanId ? String(d.kecamatanId) : '',
@@ -307,78 +312,171 @@ export function subscribeToFirestoreCollections(
   const pkmId = session.profile.puskesmasId || '';
   const kabId = session.profile.kabupatenKotaId || '';
 
+  const mapCaseDocSnapshot = (
+    docSnap: { id: string; data: () => Record<string, unknown> }
+  ): DbdCase => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const d = docSnap.data() as Record<string, any>;
+    const nowIso = new Date().toISOString();
+    return {
+      id: String(d.id || docSnap.id),
+      noRegister: String(d.noRegister || ''),
+      nik: String(d.nik || ''),
+      namaPasien: String(d.namaPasien || ''),
+      tanggalLahir: d.tanggalLahir ? String(d.tanggalLahir) : undefined,
+      umur: Number(d.umur) || 0,
+      kelompokUsia: d.kelompokUsia || undefined,
+      jenisKelamin: d.jenisKelamin === 'P' ? 'P' : 'L',
+      alamat: String(d.alamat || ''),
+      rtRw: String(d.rtRw || ''),
+      kabupatenKotaId: String(d.kabupatenKotaId || ''),
+      kecamatanId: String(d.kecamatanId || ''),
+      kelurahanId: String(d.kelurahanId || ''),
+      puskesmasId: String(d.puskesmasId || ''),
+      statusPerawatan:
+        d.statusPerawatan === 'Rawat Jalan'
+          ? 'Rawat Jalan'
+          : d.statusPerawatan === 'Rawat Inap'
+            ? 'Rawat Inap'
+            : undefined,
+      tipeFaskesPerawat:
+        d.tipeFaskesPerawat === 'Puskesmas DTP'
+          ? 'Puskesmas DTP'
+          : d.tipeFaskesPerawat === 'Rumah Sakit'
+            ? 'Rumah Sakit'
+            : undefined,
+      faskesPerawatId: d.faskesPerawatId ? String(d.faskesPerawatId) : undefined,
+      faskesPerawat: String(d.faskesPerawat || ''),
+      tanggalSakit: String(d.tanggalSakit || ''),
+      tanggalMasukFaskes: String(d.tanggalMasukFaskes || ''),
+      tanggalLapor: String(d.tanggalLapor || ''),
+      isBackdate: typeof d.isBackdate === 'boolean' ? d.isBackdate : undefined,
+      backdateProposedDate: d.backdateProposedDate
+        ? String(d.backdateProposedDate)
+        : undefined,
+      backdateReason: d.backdateReason ? String(d.backdateReason) : undefined,
+      backdateStatus: d.backdateStatus ? d.backdateStatus : undefined,
+      mingguEpidemiologi: Number(d.mingguEpidemiologi) || 1,
+      tahun: Number(d.tahun) || 2026,
+      caseCategories: Array.isArray(d.caseCategories)
+        ? d.caseCategories
+        : undefined,
+      categoryDiagnoses:
+        d.categoryDiagnoses && typeof d.categoryDiagnoses === 'object'
+          ? d.categoryDiagnoses
+          : undefined,
+      diagnosis: d.diagnosis || 'DBD',
+      lab: {
+        trombosit: Number(d.lab?.trombosit) || 0,
+        hematokrit: Number(d.lab?.hematokrit) || 0,
+        ns1: d.lab?.ns1 || 'Belum Diperiksa',
+        igmIgg: d.lab?.igmIgg || 'Belum Diperiksa',
+        chikungunyaIgm: d.lab?.chikungunyaIgm || undefined,
+        chikungunyaPcr: d.lab?.chikungunyaPcr || undefined,
+        malariaRdt: d.lab?.malariaRdt || undefined,
+        malariaMikroskopis: d.lab?.malariaMikroskopis || undefined,
+      },
+      statusAkhir: d.statusAkhir || 'Dirawat',
+      tanggalAkhirPemantauan: d.tanggalAkhirPemantauan
+        ? String(d.tanggalAkhirPemantauan)
+        : undefined,
+      monitoringStatus:
+        d.monitoringStatus === 'Selesai Pemantauan'
+          ? 'Selesai Pemantauan'
+          : d.monitoringStatus === 'Aktif Dipantau'
+            ? 'Aktif Dipantau'
+            : undefined,
+      monitoringLogs: Array.isArray(d.monitoringLogs)
+        ? d.monitoringLogs
+        : undefined,
+      pe: {
+        statusPe: d.pe?.statusPe === 'Sudah PE' ? 'Sudah PE' : 'Belum PE',
+        tanggalPe: d.pe?.tanggalPe ? String(d.pe.tanggalPe) : undefined,
+        rumahDiperiksa: Number(d.pe?.rumahDiperiksa) || 0,
+        rumahPositifJentik: Number(d.pe?.rumahPositifJentik) || 0,
+        abj: Number(d.pe?.abj) || 0,
+        tindakLanjut: Array.isArray(d.pe?.tindakLanjut)
+          ? d.pe.tindakLanjut
+          : [],
+        kepalaKeluarga: d.pe?.kepalaKeluarga
+          ? String(d.pe.kepalaKeluarga)
+          : undefined,
+        noKk: d.pe?.noKk ? String(d.pe.noKk) : undefined,
+        noKkBelumDiketahui:
+          typeof d.pe?.noKkBelumDiketahui === 'boolean'
+            ? d.pe.noKkBelumDiketahui
+            : undefined,
+        petugasPe: d.pe?.petugasPe ? String(d.pe.petugasPe) : undefined,
+        jumlahPenderitaDemam:
+          d.pe?.jumlahPenderitaDemam !== undefined
+            ? Number(d.pe.jumlahPenderitaDemam)
+            : undefined,
+        jumlahSuspekTambahan:
+          d.pe?.jumlahSuspekTambahan !== undefined
+            ? Number(d.pe.jumlahSuspekTambahan)
+            : undefined,
+        kontainerDiperiksa:
+          d.pe?.kontainerDiperiksa !== undefined
+            ? Number(d.pe.kontainerDiperiksa)
+            : undefined,
+        kontainerPositif:
+          d.pe?.kontainerPositif !== undefined
+            ? Number(d.pe.kontainerPositif)
+            : undefined,
+        hi: d.pe?.hi !== undefined ? Number(d.pe.hi) : undefined,
+        ci: d.pe?.ci !== undefined ? Number(d.pe.ci) : undefined,
+        bi: d.pe?.bi !== undefined ? Number(d.pe.bi) : undefined,
+        jenisTpaPositif: Array.isArray(d.pe?.jenisTpaPositif)
+          ? d.pe.jenisTpaPositif
+          : undefined,
+        daftarSuspek: Array.isArray(d.pe?.daftarSuspek)
+          ? d.pe.daftarSuspek
+          : undefined,
+        daftarRumah: Array.isArray(d.pe?.daftarRumah)
+          ? d.pe.daftarRumah
+          : undefined,
+        kesimpulanPe: d.pe?.kesimpulanPe
+          ? String(d.pe.kesimpulanPe)
+          : undefined,
+      },
+      verificationStatus: d.verificationStatus || 'Menunggu Verifikasi',
+      verificationNote: d.verificationNote
+        ? String(d.verificationNote)
+        : undefined,
+      verifiedBy: d.verifiedBy ? String(d.verifiedBy) : undefined,
+      verifiedAt: d.verifiedAt ? String(d.verifiedAt) : undefined,
+      isKlbFlag: Boolean(d.isKlbFlag),
+      reportedByUserId: String(d.reportedByUserId || ''),
+      reportedByName: String(d.reportedByName || ''),
+      catatan: d.catatan ? String(d.catatan) : undefined,
+      createdAt: timestampToIso(d.createdAt, nowIso),
+      updatedAt: timestampToIso(d.updatedAt, nowIso),
+    };
+  };
+
   // 1. Surveillance Cases (Bounded query matching security rules)
-  if (session.isAdmin || pkmId) {
+  if (session.isAdmin || pkmId || session.profile.role === 'rumah_sakit') {
     const casesQuery = session.isAdmin
       ? query(collection(db, 'cases'), orderBy('updatedAt', 'desc'), limit(250))
-      : query(
-          collection(db, 'cases'),
-          where('puskesmasId', '==', pkmId),
-          limit(250)
-        );
+      : session.profile.role === 'rumah_sakit'
+        ? query(
+            collection(db, 'cases'),
+            where('reportedByUserId', '==', session.firebaseUser.uid),
+            limit(250)
+          )
+        : query(
+            collection(db, 'cases'),
+            where('puskesmasId', '==', pkmId),
+            limit(250)
+          );
     unsubs.push(
       onSnapshot(
         casesQuery,
         (snapshot) => {
-          const nextIds = new Set<string>();
           const items: DbdCase[] = snapshot.docs.map((docSnap) => {
-            nextIds.add(docSnap.id);
-            const d = docSnap.data();
-            const nowIso = new Date().toISOString();
-            return {
-              id: String(d.id || docSnap.id),
-              noRegister: String(d.noRegister || ''),
-              nik: String(d.nik || ''),
-              namaPasien: String(d.namaPasien || ''),
-              tanggalLahir: d.tanggalLahir ? String(d.tanggalLahir) : undefined,
-              umur: Number(d.umur) || 0,
-              kelompokUsia: d.kelompokUsia || undefined,
-              jenisKelamin: d.jenisKelamin === 'P' ? 'P' : 'L',
-              alamat: String(d.alamat || ''),
-              rtRw: String(d.rtRw || ''),
-              kabupatenKotaId: String(d.kabupatenKotaId || ''),
-              kecamatanId: String(d.kecamatanId || ''),
-              kelurahanId: String(d.kelurahanId || ''),
-              puskesmasId: String(d.puskesmasId || ''),
-              faskesPerawat: String(d.faskesPerawat || ''),
-              tanggalSakit: String(d.tanggalSakit || ''),
-              tanggalMasukFaskes: String(d.tanggalMasukFaskes || ''),
-              tanggalLapor: String(d.tanggalLapor || ''),
-              mingguEpidemiologi: Number(d.mingguEpidemiologi) || 1,
-              tahun: Number(d.tahun) || 2026,
-              diagnosis: d.diagnosis || 'DBD',
-              lab: {
-                trombosit: Number(d.lab?.trombosit) || 0,
-                hematokrit: Number(d.lab?.hematokrit) || 0,
-                ns1: d.lab?.ns1 || 'Belum Diperiksa',
-                igmIgg: d.lab?.igmIgg || 'Belum Diperiksa',
-              },
-              statusAkhir: d.statusAkhir || 'Dirawat',
-              pe: {
-                statusPe: d.pe?.statusPe === 'Sudah PE' ? 'Sudah PE' : 'Belum PE',
-                tanggalPe: d.pe?.tanggalPe ? String(d.pe.tanggalPe) : undefined,
-                rumahDiperiksa: Number(d.pe?.rumahDiperiksa) || 0,
-                rumahPositifJentik: Number(d.pe?.rumahPositifJentik) || 0,
-                abj: Number(d.pe?.abj) || 0,
-                tindakLanjut: Array.isArray(d.pe?.tindakLanjut)
-                  ? d.pe.tindakLanjut
-                  : [],
-              },
-              verificationStatus: d.verificationStatus || 'Menunggu Verifikasi',
-              verificationNote: d.verificationNote
-                ? String(d.verificationNote)
-                : undefined,
-              verifiedBy: d.verifiedBy ? String(d.verifiedBy) : undefined,
-              verifiedAt: d.verifiedAt ? String(d.verifiedAt) : undefined,
-              isKlbFlag: Boolean(d.isKlbFlag),
-              reportedByUserId: String(d.reportedByUserId || ''),
-              reportedByName: String(d.reportedByName || ''),
-              catatan: d.catatan ? String(d.catatan) : undefined,
-              createdAt: timestampToIso(d.createdAt, nowIso),
-              updatedAt: timestampToIso(d.updatedAt, nowIso),
-            };
+            knownIds.cases.add(docSnap.id);
+            return mapCaseDocSnapshot(docSnap);
           });
-          knownIds.cases = nextIds;
           if (items.length > 0) {
             callbacks.onCases(items);
           }
@@ -386,6 +484,29 @@ export function subscribeToFirestoreCollections(
         (err) => reportAsyncError(err, OperationType.LIST, 'cases')
       )
     );
+
+    if (!session.isAdmin && pkmId) {
+      const referredCasesQuery = query(
+        collection(db, 'cases'),
+        where('faskesPerawatId', '==', pkmId),
+        limit(250)
+      );
+      unsubs.push(
+        onSnapshot(
+          referredCasesQuery,
+          (snapshot) => {
+            const items: DbdCase[] = snapshot.docs.map((docSnap) => {
+              knownIds.cases.add(docSnap.id);
+              return mapCaseDocSnapshot(docSnap);
+            });
+            if (items.length > 0) {
+              callbacks.onCases(items);
+            }
+          },
+          (err) => reportAsyncError(err, OperationType.LIST, 'cases/referred')
+        )
+      );
+    }
   }
 
   // 2. Media Items (Program & Berita)
@@ -449,6 +570,7 @@ export function subscribeToFirestoreCollections(
               kategori: d.kategori ? String(d.kategori) : undefined,
               phone: d.phone ? String(d.phone) : undefined,
               emailUnit: d.emailUnit ? String(d.emailUnit) : undefined,
+              facilityType: d.facilityType === 'rs_klinik' ? 'rs_klinik' : 'puskesmas',
             };
           });
           knownIds.puskesmas = nextIds;
@@ -483,6 +605,7 @@ export function subscribeToFirestoreCollections(
               kategori: d.kategori ? String(d.kategori) : undefined,
               phone: d.phone ? String(d.phone) : undefined,
               emailUnit: d.emailUnit ? String(d.emailUnit) : undefined,
+              facilityType: d.facilityType === 'rs_klinik' ? 'rs_klinik' : 'puskesmas',
             });
           });
           if (items.length > 0) {
@@ -593,8 +716,10 @@ export function subscribeToFirestoreCollections(
 
   // 7. Scoped Portal Logos
   const logoKeysToWatch = session.isAdmin
-    ? ['dinkes', 'puskesmas-default']
-    : Array.from(new Set(['puskesmas-default', pkmId].filter(Boolean)));
+    ? ['dinkes', 'puskesmas-default', 'rs-default']
+    : session.profile.role === 'rumah_sakit'
+      ? Array.from(new Set(['rs-default', pkmId].filter(Boolean)))
+      : Array.from(new Set(['puskesmas-default', pkmId].filter(Boolean)));
 
   logoKeysToWatch.forEach((scopeKey) => {
     unsubs.push(

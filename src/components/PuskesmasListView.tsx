@@ -2,6 +2,8 @@ import { useMemo, useState } from 'react';
 import {
   Building2,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Edit3,
   Hospital,
   MapPin,
@@ -21,6 +23,7 @@ import {
 import { DEFAULT_DINKES_PAGE_SETTINGS } from '../utils/themeRegistry';
 
 const GARUT_KAB_ID = 'kab-3205';
+const PUSKESMAS_ROWS_PER_PAGE = 25;
 
 interface PuskesmasListViewProps {
   puskesmasList: Puskesmas[];
@@ -94,9 +97,15 @@ export function PuskesmasListView({
     text: string;
   } | null>(null);
 
-  // Filter & Search state
+  // Filter, Search & Pagination state
   const [searchQuery, setSearchQuery] = useState('');
   const [filterKecId, setFilterKecId] = useState<string>('ALL');
+  const [pageBySubMenu, setPageBySubMenu] = useState<
+    Record<'puskesmas' | 'rs_klinik', number>
+  >({
+    puskesmas: 1,
+    rs_klinik: 1,
+  });
 
   // Inline Edit & Delete state
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -222,6 +231,22 @@ export function PuskesmasListView({
       return codeA.localeCompare(codeB, 'id', { numeric: true });
     });
   }, [puskesmasList, activeSubMenu, filterKecId, searchQuery, kecamatanMap, kabupatenMap]);
+
+  const totalRows = filteredList.length;
+  const totalPages = Math.max(1, Math.ceil(totalRows / PUSKESMAS_ROWS_PER_PAGE));
+  const currentPage = Math.min(
+    Math.max(1, pageBySubMenu[activeSubMenu] || 1),
+    totalPages
+  );
+  const startIdx = (currentPage - 1) * PUSKESMAS_ROWS_PER_PAGE;
+  const pagedList = filteredList.slice(startIdx, startIdx + PUSKESMAS_ROWS_PER_PAGE);
+
+  const setActivePage = (nextPage: number) => {
+    const clamped = Math.min(Math.max(1, nextPage), totalPages);
+    setEditingId(null);
+    setConfirmDeleteId(null);
+    setPageBySubMenu((prev) => ({ ...prev, [activeSubMenu]: clamped }));
+  };
 
   const activeKabLabel =
     kabupatenMap.get(GARUT_KAB_ID)?.name ?? 'Kabupaten Garut';
@@ -394,7 +419,10 @@ export function PuskesmasListView({
               <input
                 type="text"
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setPageBySubMenu({ puskesmas: 1, rs_klinik: 1 });
+                }}
                 placeholder="Cari nama / kode..."
                 className="pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-kemenkes-600 w-52"
               />
@@ -403,7 +431,10 @@ export function PuskesmasListView({
             <select
               aria-label="Filter kecamatan Kabupaten Garut"
               value={filterKecId}
-              onChange={(e) => setFilterKecId(e.target.value)}
+              onChange={(e) => {
+                setFilterKecId(e.target.value);
+                setPageBySubMenu({ puskesmas: 1, rs_klinik: 1 });
+              }}
               className="px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-kemenkes-600"
             >
               <option value="ALL">
@@ -435,9 +466,9 @@ export function PuskesmasListView({
           </div>
         </div>
 
-        <div className="overflow-x-auto max-h-[680px] overflow-y-auto">
+        <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
-            <thead className="sticky top-0 z-10 bg-kemenkes-50">
+            <thead className="bg-kemenkes-50">
               <tr className="border-b border-kemenkes-900/10 text-xs font-semibold text-kemenkes-900">
                 <th className="py-2.5 pl-4 pr-2 w-10 text-center">No</th>
                 <th className="py-2.5 px-3 whitespace-nowrap">
@@ -455,7 +486,7 @@ export function PuskesmasListView({
               </tr>
             </thead>
             <tbody className="divide-y divide-kemenkes-900/8 text-xs sm:text-sm">
-              {filteredList.length === 0 ? (
+              {pagedList.length === 0 ? (
                 <tr>
                   <td
                     colSpan={7}
@@ -465,7 +496,7 @@ export function PuskesmasListView({
                   </td>
                 </tr>
               ) : (
-                filteredList.map((pkm, idx) => {
+                pagedList.map((pkm, idx) => {
                   const isEditing = editingId === pkm.id;
                   const isConfirmingDelete = confirmDeleteId === pkm.id;
                   const kecName =
@@ -479,7 +510,7 @@ export function PuskesmasListView({
                     return (
                       <tr key={pkm.id} className="bg-kemenkes-50/60">
                         <td className="py-2.5 pl-4 pr-2 text-center font-mono tabular-nums text-xs text-slate-500 align-top">
-                          {idx + 1}
+                          {startIdx + idx + 1}
                         </td>
                         <td className="py-2.5 px-3 align-top">
                           <input
@@ -627,7 +658,7 @@ export function PuskesmasListView({
                       className="hover:bg-kemenkes-50/40 transition-colors"
                     >
                       <td className="py-3 pl-4 pr-2 text-center font-mono tabular-nums text-xs text-slate-500">
-                        {idx + 1}
+                        {startIdx + idx + 1}
                       </td>
                       <td className="py-3 px-3 whitespace-nowrap">
                         <span className="inline-block font-mono tabular-nums text-xs font-bold text-kemenkes-900 bg-kemenkes-50 border border-kemenkes-200/80 px-2 py-0.5 rounded-md">
@@ -716,6 +747,64 @@ export function PuskesmasListView({
             </tbody>
           </table>
         </div>
+
+        {totalPages > 1 && (
+          <div className="px-6 py-3.5 border-t border-kemenkes-900/10 bg-kemenkes-50/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="text-xs text-slate-600">
+              Menampilkan{' '}
+              <span className="font-mono tabular-nums font-semibold text-kemenkes-950">
+                {startIdx + 1}–{Math.min(startIdx + PUSKESMAS_ROWS_PER_PAGE, totalRows)}
+              </span>{' '}
+              dari{' '}
+              <span className="font-mono tabular-nums font-semibold text-kemenkes-950">
+                {totalRows}
+              </span>{' '}
+              {activeSubMenu === 'puskesmas' ? 'puskesmas' : 'RS/klinik'} (maks.{' '}
+              {PUSKESMAS_ROWS_PER_PAGE} baris/halaman)
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                disabled={currentPage <= 1}
+                onClick={() => setActivePage(currentPage - 1)}
+                className="px-2.5 py-1.5 text-xs font-medium bg-white border border-kemenkes-200 text-kemenkes-900 hover:bg-kemenkes-50 rounded-lg transition-colors inline-flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+                <span>Sebelumnya</span>
+              </button>
+
+              {Array.from({ length: totalPages }, (_, i) => i + 1).map((pageNum) => {
+                const isActivePage = pageNum === currentPage;
+                return (
+                  <button
+                    key={pageNum}
+                    type="button"
+                    onClick={() => setActivePage(pageNum)}
+                    aria-current={isActivePage ? 'page' : undefined}
+                    className={`min-w-8 h-8 px-2 text-xs font-mono tabular-nums font-semibold rounded-lg transition-colors border ${
+                      isActivePage
+                        ? 'bg-kemenkes-700 text-white border-kemenkes-800 shadow-xs'
+                        : 'bg-white border-kemenkes-200 text-kemenkes-900 hover:bg-kemenkes-50'
+                    }`}
+                  >
+                    {pageNum}
+                  </button>
+                );
+              })}
+
+              <button
+                type="button"
+                disabled={currentPage >= totalPages}
+                onClick={() => setActivePage(currentPage + 1)}
+                className="px-2.5 py-1.5 text-xs font-medium bg-white border border-kemenkes-200 text-kemenkes-900 hover:bg-kemenkes-50 rounded-lg transition-colors inline-flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <span>Berikutnya</span>
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Modal Form Tambah Puskesmas atau RS/Klinik */}

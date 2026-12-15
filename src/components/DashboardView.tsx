@@ -18,6 +18,7 @@ import {
   Puskesmas,
   PuskesmasPageSettings,
   RegionalRecapRow,
+  RsPageSettings,
   UserAccount,
 } from '../types/dbd';
 import {
@@ -29,6 +30,7 @@ import {
 import {
   DEFAULT_DINKES_PAGE_SETTINGS,
   DEFAULT_PUSKESMAS_PAGE_SETTINGS,
+  DEFAULT_RS_PAGE_SETTINGS,
 } from '../utils/themeRegistry';
 
 interface DashboardViewProps {
@@ -41,6 +43,7 @@ interface DashboardViewProps {
   kelurahanList: Kelurahan[];
   dinkesSettings?: DinkesPageSettings;
   puskesmasSettings?: PuskesmasPageSettings;
+  rsSettings?: RsPageSettings;
   onNavigate: (tab: ActiveTab) => void;
   onOpenNewCase: () => void;
   onQuickExport: () => void;
@@ -59,6 +62,7 @@ export function DashboardView({
   kelurahanList,
   dinkesSettings = DEFAULT_DINKES_PAGE_SETTINGS,
   puskesmasSettings = DEFAULT_PUSKESMAS_PAGE_SETTINGS,
+  rsSettings = DEFAULT_RS_PAGE_SETTINGS,
   onNavigate,
   onOpenNewCase,
   onQuickExport,
@@ -67,7 +71,9 @@ export function DashboardView({
   onBackToDinkes,
 }: DashboardViewProps) {
   const isDinkes = currentUser.role === 'dinkes';
-  const cfg = isDinkes ? dinkesSettings : puskesmasSettings;
+  const isRs = currentUser.role === 'rumah_sakit';
+  const unitCfg = isRs ? rsSettings : puskesmasSettings;
+  const cfg = isDinkes ? dinkesSettings : unitCfg;
   const [selectedMonth, setSelectedMonth] = useState<number>(0);
 
   const filteredCases = useMemo(() => {
@@ -84,8 +90,15 @@ export function DashboardView({
         .filter((k) => k.puskesmasId === currentUser.puskesmasId)
         .reduce((s, k) => s + k.population, 0);
     }
+    if (isRs) {
+      const kabId = currentUser.kabupatenKotaId || 'kab-3205';
+      const scopedKabs = kabupatenKotaList.filter((k) => k.id === kabId);
+      if (scopedKabs.length > 0) {
+        return scopedKabs.reduce((s, k) => s + k.population, 0);
+      }
+    }
     return kabupatenKotaList.reduce((s, k) => s + k.population, 0);
-  }, [currentUser, kabupatenKotaList, kelurahanList]);
+  }, [currentUser, isRs, kabupatenKotaList, kelurahanList]);
 
   const stats = useMemo(() => {
     const total = filteredCases.length;
@@ -222,7 +235,7 @@ export function DashboardView({
               <h1 className="font-display text-2xl lg:text-3xl font-bold text-white tracking-tight text-balance">
                 {isDinkes
                   ? dinkesSettings.dashBannerTitle
-                  : `${puskesmasSettings.dashBannerTitlePrefix} · ${currentUser.unitName}`}
+                  : `${unitCfg.dashBannerTitlePrefix} · ${currentUser.unitName}`}
               </h1>
               {cfg.dashBannerSubtitle.trim() && (
                 <p className="mt-1.5 text-sm text-kemenkes-100/95 max-w-3xl">
@@ -239,7 +252,7 @@ export function DashboardView({
                 className="self-start px-4 py-2 text-sm font-semibold bg-white hover:bg-kemenkes-50 text-kemenkes-900 rounded-xl transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 shadow-xs"
               >
                 <Home className="w-4 h-4 text-kemenkes-700" />
-                <span>{puskesmasSettings.homeButtonLabel}</span>
+                <span>{unitCfg.homeButtonLabel}</span>
               </button>
             )}
           </div>
@@ -289,8 +302,8 @@ export function DashboardView({
       </div>
 
       {/* Role-specific actionable alert strip */}
-      {((currentUser.role === 'dinkes' && stats.pendingVerify > 0) ||
-        (currentUser.role === 'puskesmas' && stats.revisionCount > 0)) && (
+      {((isDinkes && stats.pendingVerify > 0) ||
+        (!isDinkes && stats.revisionCount > 0)) && (
         <div className="glass-panel rounded-xl px-5 py-3.5 bg-amber-50/90 border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3 text-sm text-amber-950">
             <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
@@ -303,9 +316,9 @@ export function DashboardView({
                 </>
               ) : (
                 <>
-                  {puskesmasSettings.dashAlertPrefix}{' '}
+                  {unitCfg.dashAlertPrefix}{' '}
                   <strong className="font-mono tabular-nums">{stats.revisionCount}</strong>{' '}
-                  {puskesmasSettings.dashAlertSuffix}
+                  {unitCfg.dashAlertSuffix}
                 </>
               )}
             </span>
@@ -679,7 +692,9 @@ export function DashboardView({
                       <div className="text-slate-500 text-xs">
                         {currentUser.role === 'dinkes'
                           ? `${pkmMap.get(c.puskesmasId) ?? '-'} · ${kabMap.get(c.kabupatenKotaId) ?? ''}`
-                          : `Kec. ${kecMap.get(c.kecamatanId) ?? '-'}`}
+                          : currentUser.role === 'rumah_sakit'
+                            ? `${pkmMap.get(c.puskesmasId) ?? '-'} · Kec. ${kecMap.get(c.kecamatanId) ?? '-'}`
+                            : `Kec. ${kecMap.get(c.kecamatanId) ?? '-'}`}
                       </div>
                     </td>
                     <td className="py-2.5 px-3 font-mono text-xs font-semibold text-kemenkes-900">

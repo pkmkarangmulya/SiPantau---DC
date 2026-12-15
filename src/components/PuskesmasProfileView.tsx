@@ -22,10 +22,14 @@ import {
   Kelurahan,
   Puskesmas,
   PuskesmasPageSettings,
+  RsPageSettings,
   UserAccount,
 } from '../types/dbd';
 import { formatNumberId } from '../utils/epidemiology';
-import { DEFAULT_PUSKESMAS_PAGE_SETTINGS } from '../utils/themeRegistry';
+import {
+  DEFAULT_PUSKESMAS_PAGE_SETTINGS,
+  DEFAULT_RS_PAGE_SETTINGS,
+} from '../utils/themeRegistry';
 
 type ProfilePageId = 'unit' | 'account' | 'wilayah';
 
@@ -41,6 +45,7 @@ interface PuskesmasProfileViewProps {
   puskesmasList: Puskesmas[];
   kelurahanList: Kelurahan[];
   puskesmasSettings?: PuskesmasPageSettings;
+  rsSettings?: RsPageSettings;
   onUpdateUnitProfile: (payload: {
     name: string;
     kategori: string;
@@ -101,6 +106,7 @@ export function PuskesmasProfileView({
   puskesmasList,
   kelurahanList,
   puskesmasSettings = DEFAULT_PUSKESMAS_PAGE_SETTINGS,
+  rsSettings = DEFAULT_RS_PAGE_SETTINGS,
   onUpdateUnitProfile,
   onUpdateAccountProfile,
   onChangePassword,
@@ -109,6 +115,9 @@ export function PuskesmasProfileView({
   onRemoveWilayah,
   onBackToDinkes,
 }: PuskesmasProfileViewProps) {
+  const isRs = currentUser.role === 'rumah_sakit';
+  const cfg = isRs ? rsSettings : puskesmasSettings;
+
   const profilePages: {
     id: ProfilePageId;
     title: string;
@@ -116,18 +125,18 @@ export function PuskesmasProfileView({
   }[] = [
     {
       id: 'unit',
-      title: puskesmasSettings.tabUnitTitle,
-      subtitle: puskesmasSettings.tabUnitSubtitle,
+      title: cfg.tabUnitTitle,
+      subtitle: cfg.tabUnitSubtitle,
     },
     {
       id: 'account',
-      title: puskesmasSettings.tabAccountTitle,
-      subtitle: puskesmasSettings.tabAccountSubtitle,
+      title: cfg.tabAccountTitle,
+      subtitle: cfg.tabAccountSubtitle,
     },
     {
       id: 'wilayah',
-      title: puskesmasSettings.tabWilayahTitle,
-      subtitle: puskesmasSettings.tabWilayahSubtitle,
+      title: cfg.tabWilayahTitle,
+      subtitle: cfg.tabWilayahSubtitle,
     },
   ];
   const [activePage, setActivePage] = useState<ProfilePageId>('unit');
@@ -264,7 +273,7 @@ export function PuskesmasProfileView({
   useEffect(() => {
     if (myPkm) {
       setUnitName(myPkm.name);
-      setUnitKategori(myPkm.kategori || 'Non Rawat Inap');
+      setUnitKategori(myPkm.kategori || (isRs ? 'Rumah Sakit Umum' : 'Non Rawat Inap'));
       setUnitKecId(myPkm.kecamatanId);
       setUnitKepala(myPkm.kepalaPuskesmas === '-' ? '' : myPkm.kepalaPuskesmas);
       setUnitNipKepala(
@@ -281,7 +290,7 @@ export function PuskesmasProfileView({
       setAddKabId(myPkm.kabupatenKotaId || 'kab-3205');
       setAddKecId(myPkm.kecamatanId || '');
     }
-  }, [myPkm]);
+  }, [myPkm, isRs]);
 
   useEffect(() => {
     setAccUsername(accountSource.username || '');
@@ -389,12 +398,18 @@ export function PuskesmasProfileView({
     if (res.ok) {
       setUnitMsg({
         type: 'ok',
-        text: 'Profil Unit Puskesmas berhasil diperbarui.',
+        text: isRs
+          ? 'Profil Unit Rumah Sakit berhasil diperbarui.'
+          : 'Profil Unit Puskesmas berhasil diperbarui.',
       });
     } else {
       setUnitMsg({
         type: 'err',
-        text: res.error || 'Gagal memperbarui Profil Unit Puskesmas.',
+        text:
+          res.error ||
+          (isRs
+            ? 'Gagal memperbarui Profil Unit Rumah Sakit.'
+            : 'Gagal memperbarui Profil Unit Puskesmas.'),
       });
     }
   };
@@ -592,11 +607,11 @@ export function PuskesmasProfileView({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h1 className="font-display text-2xl font-bold text-kemenkes-950 tracking-tight">
-              {puskesmasSettings.profileTitle}
+              {cfg.profileTitle}
             </h1>
-            {puskesmasSettings.profileSubtitle.trim() && (
+            {cfg.profileSubtitle.trim() && (
               <p className="mt-1 text-xs text-slate-600 max-w-3xl">
-                {puskesmasSettings.profileSubtitle}
+                {cfg.profileSubtitle}
               </p>
             )}
           </div>
@@ -609,7 +624,7 @@ export function PuskesmasProfileView({
               className="self-start px-4 py-2 text-sm font-semibold bg-kemenkes-50 hover:bg-kemenkes-100 border border-kemenkes-200 text-kemenkes-900 rounded-xl transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 shadow-xs"
             >
               <Home className="w-4 h-4 text-kemenkes-700" />
-              <span>{puskesmasSettings.homeButtonLabel}</span>
+              <span>{cfg.homeButtonLabel}</span>
             </button>
           )}
         </div>
@@ -731,10 +746,10 @@ export function PuskesmasProfileView({
         </div>
       </nav>
 
-      {/* PAGE 1: PROFIL PUSKESMAS */}
+      {/* PAGE 1: PROFIL PUSKESMAS / RUMAH SAKIT */}
       {activePage === 'unit' && (
         <section
-          aria-label="Halaman Profil Puskesmas"
+          aria-label={isRs ? 'Halaman Profil Rumah Sakit' : 'Halaman Profil Puskesmas'}
           className="glass-panel rounded-2xl p-6 lg:p-7 space-y-5 relative z-30"
         >
           <div className="flex items-center justify-between gap-3 pb-4 border-b border-kemenkes-900/10">
@@ -744,11 +759,11 @@ export function PuskesmasProfileView({
               </div>
               <div>
                 <h2 className="font-display text-lg font-bold text-kemenkes-950">
-                  {puskesmasSettings.cardUnitTitle}
+                  {cfg.cardUnitTitle}
                 </h2>
-                {puskesmasSettings.cardUnitSubtitle.trim() && (
+                {cfg.cardUnitSubtitle.trim() && (
                   <p className="text-xs text-slate-600 mt-0.5">
-                    {puskesmasSettings.cardUnitSubtitle}
+                    {cfg.cardUnitSubtitle}
                   </p>
                 )}
               </div>
@@ -759,7 +774,7 @@ export function PuskesmasProfileView({
               className="px-4 py-2 bg-kemenkes-700 hover:bg-kemenkes-800 text-white text-xs font-semibold rounded-xl transition-colors flex items-center gap-1.5 shadow-xs shrink-0"
             >
               <Save className="w-4 h-4" />
-              <span>{puskesmasSettings.btnSaveUnit}</span>
+              <span>{cfg.btnSaveUnit}</span>
             </button>
           </div>
 
@@ -803,14 +818,15 @@ export function PuskesmasProfileView({
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Nama Unit Puskesmas <span className="text-red-600">*</span>
+                  {isRs ? 'Nama Unit Rumah Sakit' : 'Nama Unit Puskesmas'}{' '}
+                  <span className="text-red-600">*</span>
                 </label>
                 <input
                   type="text"
                   required
                   value={unitName}
                   onChange={(e) => setUnitName(e.target.value)}
-                  placeholder="Contoh: Puskesmas Siliwangi"
+                  placeholder={isRs ? 'Contoh: RSUD dr. Slamet Garut' : 'Contoh: Puskesmas Siliwangi'}
                   className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-kemenkes-600"
                 />
               </div>
@@ -823,8 +839,19 @@ export function PuskesmasProfileView({
                   onChange={(e) => setUnitKategori(e.target.value)}
                   className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-kemenkes-600"
                 >
-                  <option value="Non Rawat Inap">Non Rawat Inap</option>
-                  <option value="Rawat Inap (DTP)">Rawat Inap (DTP)</option>
+                  {isRs ? (
+                    <>
+                      <option value="Rumah Sakit Umum">Rumah Sakit Umum</option>
+                      <option value="Rumah Sakit Khusus">Rumah Sakit Khusus</option>
+                      <option value="RSIA / RSKIA">RSIA / RSKIA</option>
+                      <option value="Klinik Utama">Klinik Utama</option>
+                    </>
+                  ) : (
+                    <>
+                      <option value="Non Rawat Inap">Non Rawat Inap</option>
+                      <option value="Rawat Inap (DTP)">Rawat Inap (DTP)</option>
+                    </>
+                  )}
                 </select>
               </div>
               <div>
@@ -848,7 +875,7 @@ export function PuskesmasProfileView({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Kepala Puskesmas
+                  {isRs ? 'Direktur / Pimpinan RS' : 'Kepala Puskesmas'}
                 </label>
                 <input
                   type="text"
@@ -860,7 +887,7 @@ export function PuskesmasProfileView({
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  NIP Kepala Puskesmas
+                  {isRs ? 'NIP Pimpinan RS' : 'NIP Kepala Puskesmas'}
                 </label>
                 <input
                   type="text"
@@ -875,7 +902,7 @@ export function PuskesmasProfileView({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Telepon Unit Puskesmas
+                  {isRs ? 'Telepon Rumah Sakit' : 'Telepon Unit Puskesmas'}
                 </label>
                 <input
                   type="text"
@@ -893,7 +920,7 @@ export function PuskesmasProfileView({
                   type="email"
                   value={unitEmail}
                   onChange={(e) => setUnitEmail(e.target.value)}
-                  placeholder="pkm.kode@garutkab.go.id"
+                  placeholder={isRs ? 'rs.kode@garutkab.go.id' : 'pkm.kode@garutkab.go.id'}
                   className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-kemenkes-600"
                 />
               </div>
@@ -901,7 +928,7 @@ export function PuskesmasProfileView({
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Alamat Lengkap Unit Puskesmas
+                {isRs ? 'Alamat Lengkap Rumah Sakit' : 'Alamat Lengkap Unit Puskesmas'}
               </label>
               <textarea
                 rows={2}
@@ -943,11 +970,11 @@ export function PuskesmasProfileView({
                 </div>
                 <div>
                   <h2 className="font-display text-base font-bold text-kemenkes-950">
-                    {puskesmasSettings.cardAccountTitle}
+                    {cfg.cardAccountTitle}
                   </h2>
-                  {puskesmasSettings.cardAccountSubtitle.trim() && (
+                  {cfg.cardAccountSubtitle.trim() && (
                     <p className="text-xs text-slate-600 mt-0.5">
-                      {puskesmasSettings.cardAccountSubtitle}
+                      {cfg.cardAccountSubtitle}
                     </p>
                   )}
                 </div>
@@ -958,7 +985,7 @@ export function PuskesmasProfileView({
                 className="px-4 py-2 bg-kemenkes-700 hover:bg-kemenkes-800 text-white text-xs font-semibold rounded-xl transition-colors flex items-center gap-1.5 shadow-xs shrink-0"
               >
                 <Save className="w-4 h-4" />
-                <span>{puskesmasSettings.btnSaveAccount}</span>
+                <span>{cfg.btnSaveAccount}</span>
               </button>
             </div>
 
@@ -966,14 +993,14 @@ export function PuskesmasProfileView({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Username Login (Kode Puskesmas)
+                    {isRs ? 'Username Login (Kode RS)' : 'Username Login (Kode Puskesmas)'}
                   </label>
                   <input
                     type="text"
                     required
                     value={accUsername}
                     onChange={(e) => setAccUsername(e.target.value)}
-                    placeholder="1030607"
+                    placeholder={isRs ? 'rs_slamet' : '1030607'}
                     className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-kemenkes-600"
                   />
                 </div>
@@ -986,7 +1013,7 @@ export function PuskesmasProfileView({
                     required
                     value={accEmail}
                     onChange={(e) => setAccEmail(e.target.value)}
-                    placeholder="pkm.1030607@garutkab.go.id"
+                    placeholder={isRs ? 'rs.slamet@garutkab.go.id' : 'pkm.1030607@garutkab.go.id'}
                     className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-kemenkes-600"
                   />
                 </div>
@@ -1057,11 +1084,11 @@ export function PuskesmasProfileView({
                 </div>
                 <div>
                   <h2 className="font-display text-base font-bold text-kemenkes-950">
-                    {puskesmasSettings.cardPasswordTitle}
+                    {cfg.cardPasswordTitle}
                   </h2>
-                  {puskesmasSettings.cardPasswordSubtitle.trim() && (
+                  {cfg.cardPasswordSubtitle.trim() && (
                     <p className="text-xs text-slate-600 mt-0.5">
-                      {puskesmasSettings.cardPasswordSubtitle}
+                      {cfg.cardPasswordSubtitle}
                     </p>
                   )}
                 </div>
@@ -1072,7 +1099,7 @@ export function PuskesmasProfileView({
                 className="px-4 py-2 bg-kemenkes-900 hover:bg-kemenkes-950 text-white text-xs font-semibold rounded-xl transition-colors flex items-center gap-1.5 shadow-xs shrink-0"
               >
                 <KeyRound className="w-3.5 h-3.5" />
-                <span>{puskesmasSettings.btnUpdatePassword}</span>
+                <span>{cfg.btnUpdatePassword}</span>
               </button>
             </div>
 
@@ -1195,11 +1222,11 @@ export function PuskesmasProfileView({
                 </div>
                 <div>
                   <h2 className="font-display text-lg font-bold text-kemenkes-950">
-                    {puskesmasSettings.cardWilayahTitle} ({myKelurahan.length})
+                    {cfg.cardWilayahTitle} ({myKelurahan.length})
                   </h2>
-                  {puskesmasSettings.cardWilayahSubtitle.trim() && (
+                  {cfg.cardWilayahSubtitle.trim() && (
                     <p className="text-xs text-slate-600 mt-0.5">
-                      {puskesmasSettings.cardWilayahSubtitle}
+                      {cfg.cardWilayahSubtitle}
                     </p>
                   )}
                 </div>
@@ -1222,7 +1249,7 @@ export function PuskesmasProfileView({
                   className="px-4 py-2 bg-kemenkes-700 hover:bg-kemenkes-800 text-white text-xs font-semibold rounded-xl transition-colors flex items-center gap-1.5 shadow-xs whitespace-nowrap"
                 >
                   <Plus className="w-4 h-4" />
-                  <span>{puskesmasSettings.btnAddWilayah}</span>
+                  <span>{cfg.btnAddWilayah}</span>
                 </button>
               </div>
             </div>
@@ -1285,7 +1312,7 @@ export function PuskesmasProfileView({
               >
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="font-display text-sm font-bold text-kemenkes-950">
-                    {puskesmasSettings.cardAddWilayahTitle}
+                    {cfg.cardAddWilayahTitle}
                   </h3>
                   <button
                     type="button"
@@ -1505,7 +1532,7 @@ export function PuskesmasProfileView({
                         className="py-10 px-4 text-center text-xs text-slate-500"
                       >
                         {myKelurahan.length === 0
-                          ? 'Belum ada Desa/Kelurahan terdaftar untuk Puskesmas ini. Klik tombol "Tambah Wilayah" untuk memilih dari Data Master Wilayah.'
+                          ? `Belum ada Desa/Kelurahan terdaftar untuk ${isRs ? 'Rumah Sakit' : 'Puskesmas'} ini. Klik tombol "Tambah Wilayah" untuk memilih dari Data Master Wilayah.`
                           : 'Tidak ada Desa/Kelurahan yang cocok dengan pencarian Anda.'}
                       </td>
                     </tr>

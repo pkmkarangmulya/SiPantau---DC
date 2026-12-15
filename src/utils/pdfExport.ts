@@ -17,6 +17,7 @@ export interface PdfTitimangsa {
   nipProgramer: string;
   namaKepalaPuskesmas: string;
   nipKepalaPuskesmas: string;
+  kepalaLabel?: string;
 }
 
 export interface PdfReportOptions {
@@ -32,6 +33,7 @@ export interface PdfReportOptions {
   includeRecapKelurahan?: boolean;
   includeCaseDetails?: boolean;
   includePeVector?: boolean;
+  includeLaporanBulananGolonganUmur?: boolean;
   titimangsa: PdfTitimangsa;
 }
 
@@ -136,7 +138,7 @@ function drawTitimangsa(
 
   // Bagian Kiri Bawah Halaman Cetak
   doc.text('Mengetahui,', leftX, y);
-  doc.text('Kepala Puskesmas', leftX, y + 5);
+  doc.text(titimangsa.kepalaLabel || 'Kepala Puskesmas', leftX, y + 5);
 
   // Bagian Kanan Bawah Halaman Cetak
   doc.text(`${lokasi}, ${tanggalText}`, rightX, y);
@@ -330,6 +332,18 @@ export function exportDbdPdfReport(
   });
 
   let currentY = drawReportHeader(doc, options);
+
+  if (options.includeLaporanBulananGolonganUmur) {
+    currentY = appendLaporanBulananGolonganUmurSection(
+      doc,
+      currentY,
+      cases,
+      options.periodLabel,
+      options.titimangsa,
+      kelMap,
+      kecMap
+    );
+  }
 
   if (options.includeRecapKabupaten && recapKabupaten.length > 0) {
     currentY = appendRecapSection(
@@ -534,6 +548,179 @@ export function exportDbdPdfReport(
     options.filename ||
     `Laporan_DBD_${new Date().toISOString().slice(0, 10)}.pdf`;
   doc.save(safeFilename);
+}
+
+function appendLaporanBulananGolonganUmurSection(
+  doc: jsPDF,
+  startY: number,
+  cases: DbdCase[],
+  periodLabel: string,
+  titimangsa: PdfTitimangsa,
+  kelMap: Map<string, Kelurahan>,
+  kecMap: Map<string, string>
+): number {
+  const margin = 14;
+  const pageHeight = doc.internal.pageSize.getHeight();
+  let y = startY;
+
+  if (y + 30 > pageHeight - 16) {
+    doc.addPage();
+    y = 16;
+  }
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(15, 23, 42);
+  doc.text(`BULAN : ${periodLabel.split(' ')[0].toUpperCase()}`, margin, y);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(11);
+  doc.text('JUMLAH PENDERITA DBD PER GOLONGAN UMUR', doc.internal.pageSize.getWidth() / 2, y, { align: 'center' });
+  doc.text('KABUPATEN GARUT TAHUN 2026', doc.internal.pageSize.getWidth() / 2, y + 5, { align: 'center' });
+
+  y += 10;
+
+  const headRow1 = [
+    { content: 'NO', rowSpan: 3 },
+    { content: 'NAMA', rowSpan: 3 },
+    { content: 'ALAMAT', rowSpan: 3 },
+    { content: '< 1 th', colSpan: 4 },
+    { content: '1 - 4 th', colSpan: 4 },
+    { content: '5 - 14 th', colSpan: 4 },
+    { content: '15 - 44 th', colSpan: 4 },
+    { content: '> 44 th', colSpan: 4 },
+    { content: 'Total', colSpan: 4 },
+  ];
+
+  const headRow2 = [
+    { content: 'Laki-laki', colSpan: 2 },
+    { content: 'Perempuan', colSpan: 2 },
+    { content: 'Laki-laki', colSpan: 2 },
+    { content: 'Perempuan', colSpan: 2 },
+    { content: 'Laki-laki', colSpan: 2 },
+    { content: 'Perempuan', colSpan: 2 },
+    { content: 'Laki-laki', colSpan: 2 },
+    { content: 'Perempuan', colSpan: 2 },
+    { content: 'Laki-laki', colSpan: 2 },
+    { content: 'Perempuan', colSpan: 2 },
+    { content: 'Laki-laki', colSpan: 2 },
+    { content: 'Perempuan', colSpan: 2 },
+  ];
+
+  const headRow3 = [
+    'P', 'M', 'P', 'M',
+    'P', 'M', 'P', 'M',
+    'P', 'M', 'P', 'M',
+    'P', 'M', 'P', 'M',
+    'P', 'M', 'P', 'M',
+    'P', 'M', 'P', 'M',
+  ];
+
+  const totals = {
+    g1: { l: { p: 0, m: 0 }, p: { p: 0, m: 0 } },
+    g2: { l: { p: 0, m: 0 }, p: { p: 0, m: 0 } },
+    g3: { l: { p: 0, m: 0 }, p: { p: 0, m: 0 } },
+    g4: { l: { p: 0, m: 0 }, p: { p: 0, m: 0 } },
+    g5: { l: { p: 0, m: 0 }, p: { p: 0, m: 0 } },
+    tot: { l: { p: 0, m: 0 }, p: { p: 0, m: 0 } },
+  };
+
+  const body = cases.length > 0 ? cases.map((c, idx) => {
+    const kelObj = kelMap.get(c.kelurahanId);
+    const alamat = `${c.alamat}${kelObj ? `, ${kelObj.jenis === 'Desa' ? 'Desa' : 'Kel.'} ${kelObj.name}` : ''}, Kec. ${kecMap.get(c.kecamatanId) ?? '-'}`;
+    const umur = c.umur;
+    const isMale = c.jenisKelamin === 'L';
+    const isMeninggal = c.statusAkhir === 'Meninggal';
+
+    let groupIdx = 0;
+    if (umur < 1) groupIdx = 0;
+    else if (umur <= 4) groupIdx = 1;
+    else if (umur <= 14) groupIdx = 2;
+    else if (umur <= 44) groupIdx = 3;
+    else groupIdx = 4;
+
+    const rowValues = Array(24).fill('');
+    const colOffset = groupIdx * 4 + (isMale ? 0 : 2);
+    const pVal = 1;
+    const mVal = isMeninggal ? 1 : 0;
+
+    rowValues[colOffset] = String(pVal);
+    rowValues[colOffset + 1] = mVal > 0 ? String(mVal) : '0';
+
+    const totOffset = isMale ? 20 : 22;
+    rowValues[totOffset] = String(pVal);
+    rowValues[totOffset + 1] = mVal > 0 ? String(mVal) : '0';
+
+    const targetGroup = [totals.g1, totals.g2, totals.g3, totals.g4, totals.g5][groupIdx];
+    if (isMale) {
+      targetGroup.l.p += pVal;
+      targetGroup.l.m += mVal;
+      totals.tot.l.p += pVal;
+      totals.tot.l.m += mVal;
+    } else {
+      targetGroup.p.p += pVal;
+      targetGroup.p.m += mVal;
+      totals.tot.p.p += pVal;
+      totals.tot.p.m += mVal;
+    }
+
+    return [
+      String(idx + 1),
+      c.namaPasien,
+      alamat,
+      ...rowValues,
+    ];
+  }) : [['-', '-', 'Tidak ada data kasus pada periode terpilih', ...Array(24).fill('0')]];
+
+  const totalRow = [
+    '',
+    'JUMLAH',
+    '',
+    String(totals.g1.l.p), String(totals.g1.l.m), String(totals.g1.p.p), String(totals.g1.p.m),
+    String(totals.g2.l.p), String(totals.g2.l.m), String(totals.g2.p.p), String(totals.g2.p.m),
+    String(totals.g3.l.p), String(totals.g3.l.m), String(totals.g3.p.p), String(totals.g3.p.m),
+    String(totals.g4.l.p), String(totals.g4.l.m), String(totals.g4.p.p), String(totals.g4.p.m),
+    String(totals.g5.l.p), String(totals.g5.l.m), String(totals.g5.p.p), String(totals.g5.p.m),
+    String(totals.tot.l.p), String(totals.tot.l.m), String(totals.tot.p.p), String(totals.tot.p.m),
+  ];
+  body.push(totalRow);
+
+  autoTable(doc, {
+    startY: y + 2,
+    margin: { left: margin, right: margin },
+    head: [headRow1, headRow2, headRow3],
+    body,
+    theme: 'grid',
+    styles: {
+      fontSize: 6.5,
+      cellPadding: 1.2,
+      textColor: [30, 41, 59],
+      halign: 'center',
+    },
+    headStyles: {
+      fillColor: [0, 102, 71],
+      textColor: [255, 255, 255],
+      fontStyle: 'bold',
+      halign: 'center',
+      valign: 'middle',
+    },
+    columnStyles: {
+      0: { cellWidth: 8 },
+      1: { cellWidth: 26, halign: 'left' },
+      2: { cellWidth: 50, halign: 'left' },
+    },
+    didParseCell: (data) => {
+      if (data.section === 'body' && data.row.index === body.length - 1) {
+        data.cell.styles.fontStyle = 'bold';
+        data.cell.styles.fillColor = [236, 253, 245];
+      }
+    },
+  });
+
+  const finalY = getLastTableY(doc, y + 40);
+  drawTitimangsa(doc, finalY + 6, titimangsa);
+
+  return finalY + 45;
 }
 
 export function exportSingleCasePdfReport(

@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import {
+  Building2,
   Camera,
   Hospital,
   LogOut,
@@ -11,6 +12,7 @@ import {
   DinkesPageSettings,
   Puskesmas,
   PuskesmasPageSettings,
+  RsPageSettings,
   TopHeaderSettings,
   UserAccount,
 } from '../types/dbd';
@@ -18,6 +20,7 @@ import { processLogoUpload } from '../utils/logoProcessor';
 import {
   DEFAULT_DINKES_PAGE_SETTINGS,
   DEFAULT_PUSKESMAS_PAGE_SETTINGS,
+  DEFAULT_RS_PAGE_SETTINGS,
   getHeaderContrastTheme,
 } from '../utils/themeRegistry';
 
@@ -30,6 +33,7 @@ interface TopHeaderBarProps {
   headerSettings: TopHeaderSettings;
   dinkesSettings?: DinkesPageSettings;
   puskesmasSettings?: PuskesmasPageSettings;
+  rsSettings?: RsPageSettings;
   onUploadLogo: (dataUrl: string) => void;
   onOpenMobileMenu: () => void;
   onLogout: () => void;
@@ -44,6 +48,7 @@ export function TopHeaderBar({
   headerSettings,
   dinkesSettings = DEFAULT_DINKES_PAGE_SETTINGS,
   puskesmasSettings = DEFAULT_PUSKESMAS_PAGE_SETTINGS,
+  rsSettings = DEFAULT_RS_PAGE_SETTINGS,
   onUploadLogo,
   onOpenMobileMenu,
   onLogout,
@@ -52,18 +57,20 @@ export function TopHeaderBar({
   const [logoError, setLogoError] = useState(false);
 
   const isDinkes = currentUser.role === 'dinkes';
-  const defaultPkmTitle = (
+  const isRs = currentUser.role === 'rumah_sakit';
+  const unitSettings = isRs ? rsSettings : puskesmasSettings;
+  const defaultUnitTitle = (
     activePuskesmas?.name ||
     currentUser.unitName.replace(/\s*\(Mode Admin\)\s*$/i, '')
   ).toUpperCase();
   const profileTitle = isDinkes
     ? dinkesSettings.headerProfileTitle || 'DINKES KAB. GARUT'
-    : puskesmasSettings.headerProfileTitleOverride.trim() || defaultPkmTitle;
+    : unitSettings.headerProfileTitleOverride.trim() || defaultUnitTitle;
 
   const kodeKemenkes = activePuskesmas?.kodeKemenkes || activePuskesmas?.code;
   const profileMeta = isDinkes
     ? `${dinkesSettings.headerSubtitlePrefix ? `${dinkesSettings.headerSubtitlePrefix} · ` : ''}${activeTitle}`
-    : `${kodeKemenkes ? `${puskesmasSettings.headerSubtitlePrefix}${kodeKemenkes} · ` : ''}${activeTitle}`;
+    : `${kodeKemenkes ? `${unitSettings.headerSubtitlePrefix}${kodeKemenkes} · ` : ''}${activeTitle}`;
 
   const contrast = getHeaderContrastTheme(headerSettings.bgColor);
 
@@ -151,6 +158,8 @@ export function TopHeaderBar({
               <div className="flex flex-col items-center justify-center text-kemenkes-700">
                 {isDinkes ? (
                   <ShieldCheck className="w-5 h-5" />
+                ) : isRs ? (
+                  <Building2 className="w-5 h-5" />
                 ) : (
                   <Hospital className="w-5 h-5" />
                 )}
@@ -211,7 +220,7 @@ export function TopHeaderBar({
           >
             {isDinkes
               ? dinkesSettings.headerRoleLabel
-              : puskesmasSettings.headerRoleLabel}
+              : unitSettings.headerRoleLabel}
             {currentUser.username ? ` · ${currentUser.username}` : ''}
           </div>
         </div>
@@ -236,7 +245,7 @@ export function TopHeaderBar({
           <span>
             {isDinkes
               ? dinkesSettings.logoutButtonLabel
-              : puskesmasSettings.logoutButtonLabel}
+              : unitSettings.logoutButtonLabel}
           </span>
         </button>
       </div>

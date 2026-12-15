@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
+  Hospital,
   KeyRound,
   Lock,
   Mail,
@@ -57,6 +58,9 @@ export function LoginModal({
   onLogin,
   onLoginWithGoogle,
 }: LoginModalProps) {
+  const pkmOnlyList = puskesmasList.filter((p) => p.facilityType !== 'rs_klinik');
+  const rsOnlyList = puskesmasList.filter((p) => p.facilityType === 'rs_klinik');
+
   const [mode, setMode] = useState<ModalMode>(
     initialResetToken ? 'reset' : 'login'
   );
@@ -64,8 +68,8 @@ export function LoginModal({
   const [password, setPassword] = useState('');
   const [portalChoice, setPortalChoice] = useState<UserRole>('dinkes');
   const [puskesmasIdChoice, setPuskesmasIdChoice] = useState(
-    puskesmasList.find((p) => p.id === 'pkm-garut-1030644')?.id ||
-      puskesmasList[0]?.id ||
+    pkmOnlyList.find((p) => p.id === 'pkm-garut-1030644')?.id ||
+      pkmOnlyList[0]?.id ||
       ''
   );
   const [showPassword, setShowPassword] = useState(false);
@@ -377,47 +381,81 @@ export function LoginModal({
               </div>
             </div>
 
-            {isAdminIdentifier && (
-              <div className="p-3.5 rounded-xl bg-kemenkes-50/90 border border-kemenkes-200 space-y-3">
-                <div className="text-xs font-semibold text-kemenkes-900">
-                  {loginSettings.portalChoiceLabel}
-                </div>
-                <div className="grid grid-cols-2 gap-1.5 p-1 bg-white rounded-lg border border-kemenkes-200">
-                  <button
-                    type="button"
-                    onClick={() => setPortalChoice('dinkes')}
-                    className={`py-2 px-2.5 text-xs font-semibold rounded-md transition-colors flex items-center justify-center gap-1.5 ${
-                      portalChoice === 'dinkes'
-                        ? 'bg-kemenkes-700 text-white'
-                        : 'text-slate-700 hover:bg-kemenkes-50'
-                    }`}
-                  >
-                    <Building2 className="w-3.5 h-3.5" />
-                    <span>{loginSettings.portalDinkesLabel}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPortalChoice('puskesmas')}
-                    className={`py-2 px-2.5 text-xs font-semibold rounded-md transition-colors flex items-center justify-center gap-1.5 ${
-                      portalChoice === 'puskesmas'
-                        ? 'bg-kemenkes-700 text-white'
-                        : 'text-slate-700 hover:bg-kemenkes-50'
-                    }`}
-                  >
-                    <Stethoscope className="w-3.5 h-3.5" />
-                    <span>{loginSettings.portalPuskesmasLabel}</span>
-                  </button>
-                </div>
+            <div className="p-3.5 rounded-xl bg-kemenkes-50/90 border border-kemenkes-200 space-y-3">
+              <div className="text-xs font-semibold text-kemenkes-900">
+                {loginSettings.portalChoiceLabel}
+              </div>
+              <div className="grid grid-cols-3 gap-1.5 p-1 bg-white rounded-lg border border-kemenkes-200">
+                <button
+                  type="button"
+                  onClick={() => setPortalChoice('dinkes')}
+                  className={`py-2 px-2 text-xs font-semibold rounded-md transition-colors flex items-center justify-center gap-1 ${
+                    portalChoice === 'dinkes'
+                      ? 'bg-kemenkes-700 text-white'
+                      : 'text-slate-700 hover:bg-kemenkes-50'
+                  }`}
+                >
+                  <Building2 className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{loginSettings.portalDinkesLabel}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPortalChoice('puskesmas');
+                    if (!pkmOnlyList.some((p) => p.id === puskesmasIdChoice)) {
+                      setPuskesmasIdChoice(
+                        pkmOnlyList.find((p) => p.id === 'pkm-garut-1030644')?.id ||
+                          pkmOnlyList[0]?.id ||
+                          ''
+                      );
+                    }
+                  }}
+                  className={`py-2 px-2 text-xs font-semibold rounded-md transition-colors flex items-center justify-center gap-1 ${
+                    portalChoice === 'puskesmas'
+                      ? 'bg-kemenkes-700 text-white'
+                      : 'text-slate-700 hover:bg-kemenkes-50'
+                  }`}
+                >
+                  <Stethoscope className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{loginSettings.portalPuskesmasLabel}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPortalChoice('rumah_sakit');
+                    if (!rsOnlyList.some((p) => p.id === puskesmasIdChoice)) {
+                      setPuskesmasIdChoice(rsOnlyList[0]?.id || '');
+                    }
+                  }}
+                  className={`py-2 px-2 text-xs font-semibold rounded-md transition-colors flex items-center justify-center gap-1 ${
+                    portalChoice === 'rumah_sakit'
+                      ? 'bg-kemenkes-700 text-white'
+                      : 'text-slate-700 hover:bg-kemenkes-50'
+                  }`}
+                >
+                  <Hospital className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{loginSettings.portalRsLabel}</span>
+                </button>
+              </div>
 
-                {portalChoice === 'puskesmas' && (
+              {isAdminIdentifier &&
+                (portalChoice === 'puskesmas' ||
+                  portalChoice === 'rumah_sakit') && (
                   <div>
                     <select
                       value={puskesmasIdChoice}
                       onChange={(e) => setPuskesmasIdChoice(e.target.value)}
-                      aria-label="Unit Puskesmas"
+                      aria-label={
+                        portalChoice === 'rumah_sakit'
+                          ? 'Unit Rumah Sakit'
+                          : 'Unit Puskesmas'
+                      }
                       className="w-full px-3 py-2 text-xs bg-white border border-kemenkes-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-kemenkes-600"
                     >
-                      {puskesmasList.map((p) => (
+                      {(portalChoice === 'rumah_sakit'
+                        ? rsOnlyList
+                        : pkmOnlyList
+                      ).map((p) => (
                         <option key={p.id} value={p.id}>
                           [{p.kodeKemenkes || p.code}] {p.name}
                         </option>
@@ -425,8 +463,7 @@ export function LoginModal({
                     </select>
                   </div>
                 )}
-              </div>
-            )}
+            </div>
 
             {error && (
               <div

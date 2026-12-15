@@ -19,6 +19,7 @@ export interface AjaxNavPayload {
 export const MASTER_SUB_MENU_TITLES: Record<MasterSubMenu, string> = {
   wilayah: 'Master Wilayah',
   akun: 'Data Akun',
+  profil_dinkes: 'Profil Dinkes',
 };
 
 export const SETTINGS_SUB_MENU_TITLES: Record<SettingsSubMenu, string> = {
@@ -27,6 +28,7 @@ export const SETTINGS_SUB_MENU_TITLES: Record<SettingsSubMenu, string> = {
   home: 'Halaman Beranda',
   dinkes_page: 'Setting Halaman Dinkes',
   puskesmas_page: 'Setting Halaman Puskesmas',
+  rs_page: 'Setting Halaman RS',
   login_form: 'Form Login',
   header: 'Top Header Bar',
 };
@@ -60,6 +62,12 @@ const FALLBACK_META: Record<ActiveTab, Omit<AjaxNavPayload, 'fetchedAt'>> = {
     subtitle:
       'Pencatatan kasus klinis, hasil laboratorium (NS1/Trombosit), dan verifikasi laporan.',
   },
+  monitoring: {
+    id: 'monitoring',
+    title: 'Monitoring Kasus',
+    breadcrumb: 'Program DBD / Monitoring Kasus',
+    subtitle: '',
+  },
   recap: {
     id: 'recap',
     title: 'Rekapitulasi Wilayah',
@@ -87,6 +95,13 @@ const FALLBACK_META: Record<ActiveTab, Omit<AjaxNavPayload, 'fetchedAt'>> = {
     breadcrumb: 'Program DBD / Daftar Nama Puskesmas',
     subtitle:
       'Kelola daftar nama Puskesmas Kabupaten Garut lengkap dengan Kode Resmi Kemenkes RI.',
+  },
+  dinkes_profile: {
+    id: 'dinkes_profile',
+    title: 'Profil Dinkes',
+    breadcrumb: 'Program DBD / Profil Dinkes',
+    subtitle:
+      'Kelola identitas instansi Dinas Kesehatan, profil petugas administrator, dan keamanan kata sandi.',
   },
   cms_program: {
     id: 'cms_program',
@@ -189,7 +204,9 @@ export async function navigateModuleAjax(
   const title =
     moduleId === 'master' && role === 'puskesmas'
       ? 'Profil Unit, Akun & Sandi'
-      : fb.title;
+      : moduleId === 'master' && role === 'rumah_sakit'
+        ? 'Profil RS, Akun & Sandi'
+        : fb.title;
   const subTitle =
     moduleId === 'settings_system' && subMenu && subMenu in SETTINGS_SUB_MENU_TITLES
       ? SETTINGS_SUB_MENU_TITLES[subMenu as SettingsSubMenu]
@@ -264,6 +281,7 @@ export function getInitialTabFromUrl(): ActiveTab {
         'dashboard',
         'room_puskesmas',
         'cases',
+        'monitoring',
         'recap',
         'vector',
         'export',
@@ -298,6 +316,7 @@ export function getInitialSettingsSubMenuFromUrl(): SettingsSubMenu {
         'home',
         'dinkes_page',
         'puskesmas_page',
+        'rs_page',
         'login_form',
         'header',
       ].includes(sub)
@@ -316,7 +335,7 @@ export function getInitialMasterSubMenuFromUrl(): MasterSubMenu {
     const mod = params.get('modul');
     if (mod === 'master') {
       const sub = params.get('sub') as MasterSubMenu | null;
-      if (sub === 'wilayah' || sub === 'akun') {
+      if (sub === 'wilayah' || sub === 'akun' || sub === 'profil_dinkes') {
         return sub;
       }
     }

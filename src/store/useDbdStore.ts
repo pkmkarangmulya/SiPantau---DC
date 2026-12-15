@@ -31,7 +31,9 @@ import {
   INITIAL_PUSKESMAS,
 } from '../data/seedData';
 import {
+  DailyMonitoringEntry,
   DbdCase,
+  DiagnosisType,
   DinkesPageSettings,
   HomeLandingSettings,
   KabupatenKota,
@@ -39,8 +41,10 @@ import {
   Kelurahan,
   LoginFormSettings,
   MediaContentItem,
+  OutcomeStatus,
   Puskesmas,
   PuskesmasPageSettings,
+  RsPageSettings,
   SystemSettings,
   ThemePresetId,
   TopHeaderSettings,
@@ -56,6 +60,7 @@ import {
   DEFAULT_HOME_SETTINGS,
   DEFAULT_LOGIN_FORM_SETTINGS,
   DEFAULT_PUSKESMAS_PAGE_SETTINGS,
+  DEFAULT_RS_PAGE_SETTINGS,
   DEFAULT_SYSTEM_SETTINGS,
   DEFAULT_TOP_HEADER_SETTINGS,
   applyThemePresetToDom,
@@ -155,6 +160,32 @@ function loadInitialState(): PersistedState {
             ? parsed.kecamatan
             : INITIAL_KECAMATAN;
 
+        const rawPuskesmas =
+          parsed.puskesmas.length > 0 ? parsed.puskesmas : INITIAL_PUSKESMAS;
+        const missingRsUnits = INITIAL_PUSKESMAS.filter(
+          (seedItem) =>
+            seedItem.facilityType === 'rs_klinik' &&
+            !rawPuskesmas.some(
+              (existing) =>
+                existing.id === seedItem.id ||
+                existing.name.toLowerCase() === seedItem.name.toLowerCase()
+            )
+        );
+        const mergedPuskesmas =
+          missingRsUnits.length > 0
+            ? [...rawPuskesmas, ...missingRsUnits]
+            : rawPuskesmas;
+
+        const missingRsAccounts = INITIAL_ACCOUNTS.filter(
+          (seedAcc) =>
+            seedAcc.role === 'rumah_sakit' &&
+            !parsed.accounts!.some((existing) => existing.id === seedAcc.id)
+        );
+        const mergedAccounts =
+          missingRsAccounts.length > 0
+            ? [...parsed.accounts, ...missingRsAccounts]
+            : parsed.accounts;
+
         return {
           cases: parsed.cases,
           kabupatenKota:
@@ -162,10 +193,9 @@ function loadInitialState(): PersistedState {
               ? parsed.kabupatenKota
               : INITIAL_KABUPATEN_KOTA,
           kecamatan: kecamatanToUse,
-          puskesmas:
-            parsed.puskesmas.length > 0 ? parsed.puskesmas : INITIAL_PUSKESMAS,
+          puskesmas: mergedPuskesmas,
           kelurahan: kelurahanToUse,
-          accounts: parsed.accounts,
+          accounts: mergedAccounts,
           mediaItems: parsed.mediaItems,
           portalLogos:
             parsed.portalLogos && typeof parsed.portalLogos === 'object'
@@ -191,14 +221,38 @@ function loadInitialState(): PersistedState {
         Array.isArray(parsed.accounts) &&
         Array.isArray(parsed.mediaItems)
       ) {
+        const rawPuskesmas =
+          parsed.puskesmas.length > 0 ? parsed.puskesmas : INITIAL_PUSKESMAS;
+        const missingRsUnits = INITIAL_PUSKESMAS.filter(
+          (seedItem) =>
+            seedItem.facilityType === 'rs_klinik' &&
+            !rawPuskesmas.some(
+              (existing) =>
+                existing.id === seedItem.id ||
+                existing.name.toLowerCase() === seedItem.name.toLowerCase()
+            )
+        );
+        const mergedPuskesmas =
+          missingRsUnits.length > 0
+            ? [...rawPuskesmas, ...missingRsUnits]
+            : rawPuskesmas;
+        const missingRsAccounts = INITIAL_ACCOUNTS.filter(
+          (seedAcc) =>
+            seedAcc.role === 'rumah_sakit' &&
+            !parsed.accounts!.some((existing) => existing.id === seedAcc.id)
+        );
+        const mergedAccounts =
+          missingRsAccounts.length > 0
+            ? [...parsed.accounts, ...missingRsAccounts]
+            : parsed.accounts;
+
         return {
           cases: parsed.cases,
           kabupatenKota: INITIAL_KABUPATEN_KOTA,
           kecamatan: INITIAL_KECAMATAN,
-          puskesmas:
-            parsed.puskesmas.length > 0 ? parsed.puskesmas : INITIAL_PUSKESMAS,
+          puskesmas: mergedPuskesmas,
           kelurahan: INITIAL_KELURAHAN,
-          accounts: parsed.accounts,
+          accounts: mergedAccounts,
           mediaItems: parsed.mediaItems,
           portalLogos:
             parsed.portalLogos && typeof parsed.portalLogos === 'object'
@@ -406,19 +460,45 @@ export function useDbdStore() {
     if (!rawUser) return null;
     if (!rawUser.canSwitchPortal) return rawUser;
 
-    const targetPkm =
-      state.puskesmas.find((p) => p.id === state.adminPuskesmasId) ??
-      state.puskesmas[0];
+    const pkmOnlyList = state.puskesmas.filter(
+      (p) => p.facilityType !== 'rs_klinik'
+    );
+    const rsOnlyList = state.puskesmas.filter(
+      (p) => p.facilityType === 'rs_klinik'
+    );
 
-    if (state.adminPortalRole === 'puskesmas' && targetPkm) {
-      return {
-        ...rawUser,
-        role: 'puskesmas',
-        puskesmasId: targetPkm.id,
-        kecamatanId: targetPkm.kecamatanId,
-        kabupatenKotaId: targetPkm.kabupatenKotaId,
-        unitName: `${targetPkm.name} (Mode Admin)`,
-      };
+    if (state.adminPortalRole === 'puskesmas') {
+      const targetPkm =
+        pkmOnlyList.find((p) => p.id === state.adminPuskesmasId) ??
+        pkmOnlyList[0] ??
+        state.puskesmas[0];
+      if (targetPkm) {
+        return {
+          ...rawUser,
+          role: 'puskesmas',
+          puskesmasId: targetPkm.id,
+          kecamatanId: targetPkm.kecamatanId,
+          kabupatenKotaId: targetPkm.kabupatenKotaId,
+          unitName: `${targetPkm.name} (Mode Admin)`,
+        };
+      }
+    }
+
+    if (state.adminPortalRole === 'rumah_sakit') {
+      const targetRs =
+        rsOnlyList.find((p) => p.id === state.adminPuskesmasId) ??
+        rsOnlyList[0] ??
+        state.puskesmas[0];
+      if (targetRs) {
+        return {
+          ...rawUser,
+          role: 'rumah_sakit',
+          puskesmasId: targetRs.id,
+          kecamatanId: targetRs.kecamatanId,
+          kabupatenKotaId: targetRs.kabupatenKotaId,
+          unitName: `${targetRs.name} (Mode Admin)`,
+        };
+      }
     }
 
     return {
@@ -449,7 +529,7 @@ export function useDbdStore() {
           error: 'Username/Email atau kata sandi tidak sesuai.',
         };
       }
-      if (portalChoice && matched.role !== portalChoice) {
+      if (portalChoice && !matched.canSwitchPortal && matched.role !== portalChoice) {
         return {
           ok: false,
           error: 'Mohon maaf akun anda tidak diijinkan masuk pada portal ini',
@@ -478,7 +558,7 @@ export function useDbdStore() {
     ): Promise<{ ok: boolean; error?: string }> => {
       try {
         const session = await signInWithGoogleAccount();
-        if (portalChoice && session.profile.role !== portalChoice) {
+        if (portalChoice && !session.isAdmin && session.profile.role !== portalChoice) {
           return {
             ok: false,
             error: 'Mohon maaf akun anda tidak diijinkan masuk pada portal ini',
@@ -488,7 +568,7 @@ export function useDbdStore() {
           return {
             ok: false,
             error:
-              'Akun Google Anda belum ditautkan ke unit Puskesmas oleh Admin Dinkes.',
+              'Akun Google Anda belum ditautkan ke unit Puskesmas/Rumah Sakit oleh Admin Dinkes.',
           };
         }
         setFirebaseSession(session);
@@ -749,8 +829,8 @@ export function useDbdStore() {
   );
 
   const updateCase = useCallback(
-    (caseId: string, payload: CaseInputPayload) => {
-      if (!currentUser) return;
+    (caseId: string, payload: CaseInputPayload): DbdCase | null => {
+      if (!currentUser) return null;
       const nowIso = new Date().toISOString();
       const tahun = Number(payload.tanggalSakit.slice(0, 4)) || 2026;
       const abj = calculateAbj(
@@ -758,9 +838,9 @@ export function useDbdStore() {
         payload.pe.rumahPositifJentik
       );
       const existingItem = stateRef.current.cases.find((c) => c.id === caseId);
-      if (!existingItem) return;
+      if (!existingItem) return null;
       const resetVerification =
-        currentUser.role === 'puskesmas' &&
+        (currentUser.role === 'puskesmas' || currentUser.role === 'rumah_sakit') &&
         existingItem.verificationStatus === 'Perlu Revisi';
       const updatedItem: DbdCase = {
         ...existingItem,
@@ -797,6 +877,7 @@ export function useDbdStore() {
           )
         );
       }
+      return updatedItem;
     },
     [currentUser, firebaseSession, runFirestoreWrite]
   );
@@ -889,6 +970,152 @@ export function useDbdStore() {
         );
         runFirestoreWrite(
           persistCaseToFirestore(updatedItem, true, false, relatedPkm)
+        );
+      }
+      return { ok: true };
+    },
+    [currentUser, firebaseSession, runFirestoreWrite]
+  );
+
+  const addMonitoringEntry = useCallback(
+    (
+      caseId: string,
+      entry: Omit<DailyMonitoringEntry, 'id' | 'hariKe' | 'petugasNama' | 'createdAt'>,
+      extraPayload?: {
+        newDiagnosis?: DiagnosisType;
+        newCategoryDiagnoses?: any;
+        referralType?: 'none' | 'Puskesmas DTP' | 'Rumah Sakit';
+        targetFacilityName?: string;
+        targetFacilityId?: string;
+      }
+    ): { ok: boolean; error?: string } => {
+      if (!currentUser) {
+        return { ok: false, error: 'Sesi pengguna tidak ditemukan.' };
+      }
+      const existingItem = stateRef.current.cases.find((c) => c.id === caseId);
+      if (!existingItem) {
+        return { ok: false, error: 'Data kasus tidak ditemukan.' };
+      }
+      const nowIso = new Date().toISOString();
+      const prevLogs = existingItem.monitoringLogs ?? [];
+
+      // Calculate date-based day offset (H-1, H-2, etc. per date)
+      const baseDateStr = existingItem.tanggalMasukFaskes || existingItem.tanggalSakit || nowIso.slice(0, 10);
+      const entryDate = new Date(entry.tanggalPantau);
+      const startDate = new Date(baseDateStr);
+      const diffTime = entryDate.getTime() - startDate.getTime();
+      const diffDays = Math.round(diffTime / (1000 * 60 * 60 * 24));
+      const calculatedHariKe = Math.max(1, diffDays + 1);
+
+      const newEntry: DailyMonitoringEntry = {
+        ...entry,
+        id: `mon-${Date.now()}`,
+        hariKe: calculatedHariKe,
+        petugasNama: currentUser.name,
+        createdAt: nowIso,
+      };
+
+      let nextDiagnosis = existingItem.diagnosis;
+      let nextCategoryDiagnoses = existingItem.categoryDiagnoses;
+      if (extraPayload?.newDiagnosis) {
+        nextDiagnosis = extraPayload.newDiagnosis;
+        nextCategoryDiagnoses = {
+          ...(existingItem.categoryDiagnoses ?? {}),
+          dengue: extraPayload.newDiagnosis,
+        };
+      } else if (extraPayload?.newCategoryDiagnoses) {
+        nextCategoryDiagnoses = extraPayload.newCategoryDiagnoses;
+      }
+
+      let nextFaskesPerawat = existingItem.faskesPerawat;
+      let nextFaskesPerawatId = existingItem.faskesPerawatId;
+      let nextPuskesmasId = existingItem.puskesmasId;
+      let nextStatusPerawatan = existingItem.statusPerawatan;
+
+      if (extraPayload?.referralType && extraPayload.referralType !== 'none' && extraPayload.targetFacilityName) {
+        nextFaskesPerawat = extraPayload.targetFacilityName;
+        nextFaskesPerawatId = extraPayload.targetFacilityId || '';
+        nextStatusPerawatan = 'Rawat Inap';
+      }
+
+      const updatedItem: DbdCase = {
+        ...existingItem,
+        diagnosis: nextDiagnosis,
+        categoryDiagnoses: nextCategoryDiagnoses,
+        faskesPerawat: nextFaskesPerawat,
+        faskesPerawatId: nextFaskesPerawatId,
+        puskesmasId: nextPuskesmasId,
+        statusPerawatan: nextStatusPerawatan,
+        monitoringStatus: existingItem.statusAkhir === 'Dirawat' ? 'Aktif Dipantau' : 'Selesai Perawatan',
+        monitoringLogs: [newEntry, ...prevLogs],
+        updatedAt: nowIso,
+      };
+      setState((prev) => ({
+        ...prev,
+        cases: prev.cases.map((item) => (item.id === caseId ? updatedItem : item)),
+      }));
+      if (firebaseSession) {
+        const relatedPkm = stateRef.current.puskesmas.find(
+          (p) => p.id === updatedItem.puskesmasId
+        );
+        runFirestoreWrite(
+          persistCaseToFirestore(
+            updatedItem,
+            firebaseSession.isAdmin,
+            false,
+            relatedPkm
+          )
+        );
+      }
+      return { ok: true };
+    },
+    [currentUser, firebaseSession, runFirestoreWrite]
+  );
+
+  const updateMonitoringOutcome = useCallback(
+    (
+      caseId: string,
+      payload: {
+        statusAkhir: OutcomeStatus;
+        tanggalAkhirPemantauan?: string;
+      }
+    ): { ok: boolean; error?: string } => {
+      if (!currentUser) {
+        return { ok: false, error: 'Sesi pengguna tidak ditemukan.' };
+      }
+      const existingItem = stateRef.current.cases.find((c) => c.id === caseId);
+      if (!existingItem) {
+        return { ok: false, error: 'Data kasus tidak ditemukan.' };
+      }
+      const nowIso = new Date().toISOString();
+      const updatedItem: DbdCase = {
+        ...existingItem,
+        statusAkhir: payload.statusAkhir,
+        tanggalAkhirPemantauan:
+          payload.statusAkhir === 'Dirawat'
+            ? undefined
+            : payload.tanggalAkhirPemantauan || nowIso.slice(0, 10),
+        monitoringStatus:
+          payload.statusAkhir === 'Dirawat'
+            ? 'Aktif Dipantau'
+            : 'Selesai Perawatan',
+        updatedAt: nowIso,
+      };
+      setState((prev) => ({
+        ...prev,
+        cases: prev.cases.map((item) => (item.id === caseId ? updatedItem : item)),
+      }));
+      if (firebaseSession) {
+        const relatedPkm = stateRef.current.puskesmas.find(
+          (p) => p.id === updatedItem.puskesmasId
+        );
+        runFirestoreWrite(
+          persistCaseToFirestore(
+            updatedItem,
+            firebaseSession.isAdmin,
+            false,
+            relatedPkm
+          )
         );
       }
       return { ok: true };
@@ -1669,13 +1896,17 @@ export function useDbdStore() {
         }
       }
 
-      const selectedPkm =
-        payload.role === 'puskesmas'
-          ? stateRef.current.puskesmas.find((p) => p.id === payload.puskesmasId)
-          : undefined;
+      const isFacilityRole =
+        payload.role === 'puskesmas' || payload.role === 'rumah_sakit';
+      const selectedFacility = isFacilityRole
+        ? stateRef.current.puskesmas.find((p) => p.id === payload.puskesmasId)
+        : undefined;
 
-      if (payload.role === 'puskesmas' && !selectedPkm) {
+      if (payload.role === 'puskesmas' && !selectedFacility) {
         return { ok: false, error: 'Pilih unit Puskesmas untuk akun Puskesmas.' };
+      }
+      if (payload.role === 'rumah_sakit' && !selectedFacility) {
+        return { ok: false, error: 'Pilih unit Rumah Sakit untuk akun Rumah Sakit.' };
       }
 
       const updated: UserAccount = {
@@ -1685,16 +1916,14 @@ export function useDbdStore() {
         email: cleanEmail,
         password: payload.password?.trim() ? payload.password : existing.password,
         role: payload.role,
-        unitName:
-          payload.role === 'puskesmas'
-            ? selectedPkm!.name
-            : payload.unitName?.trim() || 'Dinas Kesehatan Kabupaten Garut',
-        puskesmasId: payload.role === 'puskesmas' ? selectedPkm!.id : undefined,
-        kecamatanId: payload.role === 'puskesmas' ? selectedPkm!.kecamatanId : undefined,
-        kabupatenKotaId:
-          payload.role === 'puskesmas'
-            ? selectedPkm!.kabupatenKotaId
-            : existing.kabupatenKotaId,
+        unitName: isFacilityRole
+          ? selectedFacility!.name
+          : payload.unitName?.trim() || 'Dinas Kesehatan Kabupaten Garut',
+        puskesmasId: isFacilityRole ? selectedFacility!.id : undefined,
+        kecamatanId: isFacilityRole ? selectedFacility!.kecamatanId : undefined,
+        kabupatenKotaId: isFacilityRole
+          ? selectedFacility!.kabupatenKotaId
+          : existing.kabupatenKotaId,
         nip: payload.nip.trim() || '-',
         phone: payload.phone.trim() || '-',
       };
@@ -2159,10 +2388,17 @@ export function useDbdStore() {
   const applyLogoToAllPuskesmas = useCallback(
     (imageUrl: string) => {
       setState((prev) => {
+        const pkmOnlyIds = new Set(
+          prev.puskesmas
+            .filter((p) => p.facilityType !== 'rs_klinik')
+            .map((p) => p.id)
+        );
         const nextLogos: Record<string, string> = {};
-        if (prev.portalLogos['dinkes']) {
-          nextLogos['dinkes'] = prev.portalLogos['dinkes'];
-        }
+        Object.entries(prev.portalLogos).forEach(([k, v]) => {
+          if (k !== 'puskesmas-default' && !pkmOnlyIds.has(k) && v) {
+            nextLogos[k] = v;
+          }
+        });
         if (imageUrl) {
           nextLogos['puskesmas-default'] = imageUrl;
         }
@@ -2176,6 +2412,39 @@ export function useDbdStore() {
           imageUrl
             ? persistPortalLogoToFirestore('puskesmas-default', imageUrl)
             : deletePortalLogoFromFirestore('puskesmas-default')
+        );
+      }
+    },
+    [firebaseSession, runFirestoreWrite]
+  );
+
+  const applyLogoToAllRs = useCallback(
+    (imageUrl: string) => {
+      setState((prev) => {
+        const rsOnlyIds = new Set(
+          prev.puskesmas
+            .filter((p) => p.facilityType === 'rs_klinik')
+            .map((p) => p.id)
+        );
+        const nextLogos: Record<string, string> = {};
+        Object.entries(prev.portalLogos).forEach(([k, v]) => {
+          if (k !== 'rs-default' && !rsOnlyIds.has(k) && v) {
+            nextLogos[k] = v;
+          }
+        });
+        if (imageUrl) {
+          nextLogos['rs-default'] = imageUrl;
+        }
+        return {
+          ...prev,
+          portalLogos: nextLogos,
+        };
+      });
+      if (firebaseSession?.isAdmin) {
+        runFirestoreWrite(
+          imageUrl
+            ? persistPortalLogoToFirestore('rs-default', imageUrl)
+            : deletePortalLogoFromFirestore('rs-default')
         );
       }
     },
@@ -2351,6 +2620,26 @@ export function useDbdStore() {
     }));
   }, [commitSystemSettings]);
 
+  const updateRsPageSettings = useCallback(
+    (patch: Partial<RsPageSettings>) => {
+      commitSystemSettings((s) => ({
+        ...s,
+        rsPageSettings: {
+          ...s.rsPageSettings,
+          ...patch,
+        },
+      }));
+    },
+    [commitSystemSettings]
+  );
+
+  const resetRsPageSettings = useCallback(() => {
+    commitSystemSettings((s) => ({
+      ...s,
+      rsPageSettings: DEFAULT_RS_PAGE_SETTINGS,
+    }));
+  }, [commitSystemSettings]);
+
   const resetDemoData = useCallback(() => {
     setState((prev) => ({
       cases: INITIAL_CASES,
@@ -2397,6 +2686,8 @@ export function useDbdStore() {
     deleteCasesBatch,
     approveBackdate,
     rejectBackdate,
+    addMonitoringEntry,
+    updateMonitoringOutcome,
     verifyCase,
     updateKabupatenPopulation,
     updateKecamatanPopulation,
@@ -2421,6 +2712,7 @@ export function useDbdStore() {
     updatePortalLogo,
     removePortalLogo,
     applyLogoToAllPuskesmas,
+    applyLogoToAllRs,
     replacePortalLogos,
     updateThemePreset,
     updateTypographyPreset,
@@ -2435,6 +2727,8 @@ export function useDbdStore() {
     resetDinkesPageSettings,
     updatePuskesmasPageSettings,
     resetPuskesmasPageSettings,
+    updateRsPageSettings,
+    resetRsPageSettings,
     resetDemoData,
   };
 }

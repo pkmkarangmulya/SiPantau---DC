@@ -18,7 +18,7 @@
         },
         "role": {
           "type": "string",
-          "enum": ["dinkes", "puskesmas"],
+          "enum": ["dinkes", "puskesmas", "rumah_sakit"],
           "maxLength": 16
         },
         "unitName": {
@@ -167,6 +167,11 @@
         "emailUnit": {
           "type": "string",
           "maxLength": 160
+        },
+        "facilityType": {
+          "type": "string",
+          "enum": ["puskesmas", "rs_klinik"],
+          "maxLength": 16
         },
         "updatedAt": {
           "type": "string",
@@ -366,6 +371,21 @@
           "minLength": 1,
           "maxLength": 160
         },
+        "statusPerawatan": {
+          "type": "string",
+          "enum": ["Rawat Jalan", "Rawat Inap"],
+          "maxLength": 20
+        },
+        "tipeFaskesPerawat": {
+          "type": "string",
+          "enum": ["Puskesmas DTP", "Rumah Sakit", ""],
+          "maxLength": 24
+        },
+        "faskesPerawatId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
         "tanggalSakit": {
           "type": "string",
           "minLength": 8,
@@ -381,11 +401,33 @@
           "minLength": 8,
           "maxLength": 20
         },
+        "isBackdate": {
+          "type": "boolean"
+        },
+        "backdateProposedDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "backdateReason": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "backdateStatus": {
+          "type": "string",
+          "enum": ["Menunggu Persetujuan Dinkes", "Disetujui", "Ditolak", ""],
+          "maxLength": 40
+        },
         "mingguEpidemiologi": {
           "type": "number"
         },
         "tahun": {
           "type": "number"
+        },
+        "caseCategories": {
+          "type": "array"
+        },
+        "categoryDiagnoses": {
+          "type": "object"
         },
         "diagnosis": {
           "type": "string",
@@ -397,11 +439,47 @@
           "enum": ["Dirawat", "Sembuh", "Meninggal"],
           "maxLength": 20
         },
+        "tanggalAkhirPemantauan": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "monitoringStatus": {
+          "type": "string",
+          "enum": ["Aktif Dipantau", "Selesai Pemantauan"],
+          "maxLength": 32
+        },
+        "monitoringLogs": {
+          "type": "array"
+        },
         "lab": {
           "type": "object"
         },
         "pe": {
-          "type": "object"
+          "type": "object",
+          "description": "Kemenkes RI standard Epidemiological Investigation (PE) attachment and entomological indices.",
+          "properties": {
+            "statusPe": { "type": "string", "enum": ["Sudah PE", "Belum PE"] },
+            "tanggalPe": { "type": "string", "maxLength": 20 },
+            "rumahDiperiksa": { "type": "number" },
+            "rumahPositifJentik": { "type": "number" },
+            "abj": { "type": "number" },
+            "tindakLanjut": { "type": "array" },
+            "kepalaKeluarga": { "type": "string", "maxLength": 120 },
+            "noKk": { "type": "string", "maxLength": 24 },
+            "noKkBelumDiketahui": { "type": "boolean" },
+            "petugasPe": { "type": "string", "maxLength": 120 },
+            "jumlahPenderitaDemam": { "type": "number" },
+            "jumlahSuspekTambahan": { "type": "number" },
+            "kontainerDiperiksa": { "type": "number" },
+            "kontainerPositif": { "type": "number" },
+            "hi": { "type": "number" },
+            "ci": { "type": "number" },
+            "bi": { "type": "number" },
+            "jenisTpaPositif": { "type": "array" },
+            "daftarSuspek": { "type": "array" },
+            "daftarRumah": { "type": "array" },
+            "kesimpulanPe": { "type": "string", "maxLength": 300 }
+          }
         },
         "verificationStatus": {
           "type": "string",
@@ -583,6 +661,9 @@
         "puskesmasPageSettings": {
           "type": "object"
         },
+        "rsPageSettings": {
+          "type": "object"
+        },
         "updatedByUid": {
           "type": "string",
           "minLength": 1,
@@ -603,6 +684,7 @@
         "loginFormSettings",
         "dinkesPageSettings",
         "puskesmasPageSettings",
+        "rsPageSettings",
         "updatedByUid",
         "updatedAt"
       ]

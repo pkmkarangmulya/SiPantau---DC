@@ -8,6 +8,7 @@ import {
   Kelurahan,
   Puskesmas,
   PuskesmasPageSettings,
+  RsPageSettings,
   UserAccount,
 } from '../types/dbd';
 import {
@@ -19,6 +20,7 @@ import {
 import {
   DEFAULT_DINKES_PAGE_SETTINGS,
   DEFAULT_PUSKESMAS_PAGE_SETTINGS,
+  DEFAULT_RS_PAGE_SETTINGS,
 } from '../utils/themeRegistry';
 
 interface RecapViewProps {
@@ -30,6 +32,7 @@ interface RecapViewProps {
   kelurahanList: Kelurahan[];
   dinkesSettings?: DinkesPageSettings;
   puskesmasSettings?: PuskesmasPageSettings;
+  rsSettings?: RsPageSettings;
   onExportRecap: (params: {
     cases: DbdCase[];
     groupBy: 'kabupaten' | 'kecamatan' | 'puskesmas' | 'kelurahan';
@@ -54,17 +57,23 @@ export function RecapView({
   kelurahanList,
   dinkesSettings = DEFAULT_DINKES_PAGE_SETTINGS,
   puskesmasSettings = DEFAULT_PUSKESMAS_PAGE_SETTINGS,
+  rsSettings = DEFAULT_RS_PAGE_SETTINGS,
   onExportRecap,
   onExportRecapPdf,
   onBackToDinkes,
 }: RecapViewProps) {
-  const cfg =
-    currentUser.role === 'dinkes' ? dinkesSettings : puskesmasSettings;
+  const isDinkes = currentUser.role === 'dinkes';
+  const isPkm = currentUser.role === 'puskesmas';
+  const isRs = currentUser.role === 'rumah_sakit';
+  const unitCfg = isRs ? rsSettings : puskesmasSettings;
+  const cfg = isDinkes ? dinkesSettings : unitCfg;
   const [groupBy, setGroupBy] = useState<
     'kabupaten' | 'kecamatan' | 'puskesmas' | 'kelurahan'
-  >(currentUser.role === 'puskesmas' ? 'kelurahan' : 'kabupaten');
+  >(isPkm ? 'kelurahan' : isRs ? 'kecamatan' : 'kabupaten');
   const [selectedMonth, setSelectedMonth] = useState<number>(0);
   const [selectedKabId, setSelectedKabId] = useState<string>('ALL');
+
+  const rsKabId = currentUser.kabupatenKotaId || 'kab-3205';
 
   const periodCases = useMemo(() => {
     return scopedCases.filter((c) => {
@@ -72,7 +81,7 @@ export function RecapView({
         return false;
       }
       if (
-        currentUser.role === 'dinkes' &&
+        isDinkes &&
         groupBy !== 'kabupaten' &&
         selectedKabId !== 'ALL' &&
         c.kabupatenKotaId !== selectedKabId
@@ -81,44 +90,56 @@ export function RecapView({
       }
       return true;
     });
-  }, [scopedCases, selectedMonth, currentUser.role, groupBy, selectedKabId]);
+  }, [scopedCases, selectedMonth, isDinkes, groupBy, selectedKabId]);
 
   const scopedKabupaten = useMemo(() => {
-    if (currentUser.role === 'puskesmas' && currentUser.kabupatenKotaId) {
-      return kabupatenKotaList.filter((k) => k.id === currentUser.kabupatenKotaId);
+    if ((isPkm || isRs) && (currentUser.kabupatenKotaId || isRs)) {
+      const targetKab = currentUser.kabupatenKotaId || rsKabId;
+      return kabupatenKotaList.filter((k) => k.id === targetKab);
     }
     return kabupatenKotaList;
-  }, [currentUser, kabupatenKotaList]);
+  }, [currentUser.kabupatenKotaId, isPkm, isRs, rsKabId, kabupatenKotaList]);
 
   const scopedKecamatan = useMemo(() => {
-    if (currentUser.role === 'puskesmas' && currentUser.kecamatanId) {
+    if (isPkm && currentUser.kecamatanId) {
       return kecamatanList.filter((k) => k.id === currentUser.kecamatanId);
+    }
+    if (isRs) {
+      return kecamatanList.filter((k) => k.kabupatenKotaId === rsKabId);
     }
     if (groupBy !== 'kabupaten' && selectedKabId !== 'ALL') {
       return kecamatanList.filter((k) => k.kabupatenKotaId === selectedKabId);
     }
     return kecamatanList;
-  }, [currentUser, kecamatanList, groupBy, selectedKabId]);
+  }, [currentUser.kecamatanId, isPkm, isRs, rsKabId, kecamatanList, groupBy, selectedKabId]);
 
   const scopedPuskesmas = useMemo(() => {
-    if (currentUser.role === 'puskesmas' && currentUser.puskesmasId) {
+    if (isPkm && currentUser.puskesmasId) {
       return puskesmasList.filter((p) => p.id === currentUser.puskesmasId);
+    }
+    if (isRs) {
+      return puskesmasList.filter(
+        (p) => p.kabupatenKotaId === rsKabId && p.facilityType !== 'rs_klinik'
+      );
     }
     if (groupBy !== 'kabupaten' && selectedKabId !== 'ALL') {
       return puskesmasList.filter((p) => p.kabupatenKotaId === selectedKabId);
     }
     return puskesmasList;
-  }, [currentUser, puskesmasList, groupBy, selectedKabId]);
+  }, [currentUser.puskesmasId, isPkm, isRs, rsKabId, puskesmasList, groupBy, selectedKabId]);
 
   const scopedKelurahan = useMemo(() => {
-    if (currentUser.role === 'puskesmas' && currentUser.puskesmasId) {
+    if (isPkm && currentUser.puskesmasId) {
       return kelurahanList.filter((k) => k.puskesmasId === currentUser.puskesmasId);
+    }
+    if (isRs) {
+      return kelurahanList.filter((k) => k.kabupatenKotaId === rsKabId);
     }
     if (groupBy !== 'kabupaten' && selectedKabId !== 'ALL') {
       return kelurahanList.filter((k) => k.kabupatenKotaId === selectedKabId);
     }
     return kelurahanList;
-  }, [currentUser, kelurahanList, groupBy, selectedKabId]);
+  }, [currentUser.puskesmasId, isPkm, isRs, rsKabId, kelurahanList, groupBy, selectedKabId]);
 
   const recapRows = useMemo(
     () =>
@@ -206,7 +227,7 @@ export function RecapView({
               className="self-start px-4 py-2 text-sm font-semibold bg-kemenkes-50 hover:bg-kemenkes-100 border border-kemenkes-200 text-kemenkes-900 rounded-xl transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 shadow-xs"
             >
               <Home className="w-4 h-4 text-kemenkes-700" />
-              <span>{puskesmasSettings.homeButtonLabel}</span>
+              <span>{unitCfg.homeButtonLabel}</span>
             </button>
           )}
         </div>

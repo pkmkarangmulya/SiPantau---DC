@@ -19,15 +19,16 @@ export {
   INITIAL_PUSKESMAS,
 };
 
-const GARUT_PUSKESMAS_ACCOUNTS: UserAccount[] = INITIAL_PUSKESMAS.map((pkm) => {
+const GARUT_FACILITY_ACCOUNTS: UserAccount[] = INITIAL_PUSKESMAS.map((pkm) => {
   const kode = pkm.kodeKemenkes || pkm.code;
+  const isRs = pkm.facilityType === 'rs_klinik';
   return {
-    id: `usr-pkm-${kode}`,
+    id: isRs ? `usr-rs-${kode}` : `usr-pkm-${kode}`,
     username: kode,
     name: `Petugas ${pkm.name}`,
-    email: `pkm.${kode}@garutkab.go.id`,
-    password: 'Puskesmas2026',
-    role: 'puskesmas',
+    email: isRs ? `rs.${kode}@garutkab.go.id` : `pkm.${kode}@garutkab.go.id`,
+    password: isRs ? 'RumahSakit2026' : 'Puskesmas2026',
+    role: isRs ? 'rumah_sakit' : 'puskesmas',
     unitName: pkm.name,
     puskesmasId: pkm.id,
     kecamatanId: pkm.kecamatanId,
@@ -65,7 +66,7 @@ export const INITIAL_ACCOUNTS: UserAccount[] = [
     phone: '0812-8890-1122',
     kabupatenKotaId: 'kab-3205',
   },
-  ...GARUT_PUSKESMAS_ACCOUNTS,
+  ...GARUT_FACILITY_ACCOUNTS,
 ];
 
 export const INITIAL_MEDIA_CONTENT: MediaContentItem[] = [

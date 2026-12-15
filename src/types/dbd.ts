@@ -1,4 +1,4 @@
-export type UserRole = 'dinkes' | 'puskesmas';
+export type UserRole = 'dinkes' | 'puskesmas' | 'rumah_sakit';
 
 export interface UserAccount {
   id: string;
@@ -73,7 +73,44 @@ export interface Kelurahan {
   sasaran?: number;
 }
 
+export type CaseCategory = 'Dengue' | 'Chikungunya' | 'Malaria';
 export type DiagnosisType = 'DD' | 'DBD' | 'SSD' | 'Suspek';
+export type ChikungunyaDiagnosisType =
+  | 'Suspek Chikungunya'
+  | 'Probable Chikungunya'
+  | 'Konfirmasi Chikungunya';
+export type MalariaDiagnosisType =
+  | 'Suspek Malaria'
+  | 'Malaria Falsiparum'
+  | 'Malaria Vivax'
+  | 'Malaria Ovale'
+  | 'Malaria Malariae'
+  | 'Malaria Knowlesi';
+export type MalariaMicroscopyStatus =
+  | 'Belum Diperiksa'
+  | 'Negatif'
+  | 'Positif P. falciparum'
+  | 'Positif P. vivax'
+  | 'Positif Mix';
+
+export interface CategoryDiagnoses {
+  dengue?: DiagnosisType;
+  chikungunya?: ChikungunyaDiagnosisType;
+  malaria?: MalariaDiagnosisType;
+}
+
+export interface DailyMonitoringEntry {
+  id: string;
+  tanggalPantau: string;
+  hariKe: number;
+  suhuTubuh: number;
+  trombosit?: number;
+  kondisiKlinis: 'Membaik' | 'Stabil' | 'Perlu Perhatian' | 'Kritis';
+  catatan?: string;
+  petugasNama: string;
+  createdAt: string;
+}
+
 export type OutcomeStatus = 'Dirawat' | 'Sembuh' | 'Meninggal';
 export type VerificationStatus = 'Menunggu Verifikasi' | 'Terverifikasi' | 'Perlu Revisi';
 export type LabTestStatus = 'Positif' | 'Negatif' | 'Belum Diperiksa';
@@ -90,6 +127,37 @@ export interface LabResult {
   hematokrit: number;
   ns1: LabTestStatus;
   igmIgg: LabTestStatus;
+  chikungunyaIgm?: LabTestStatus;
+  chikungunyaPcr?: LabTestStatus;
+  malariaRdt?: LabTestStatus;
+  malariaMikroskopis?: MalariaMicroscopyStatus;
+}
+
+export interface PeSuspectContact {
+  id: string;
+  nama: string;
+  nik?: string;
+  nikBelumDiketahui?: boolean;
+  tanggalLahir?: string;
+  umur: number;
+  kelompokUsia?: AgeGroup;
+  jenisKelamin: 'L' | 'P';
+  hubunganAlamat: string;
+  gejala: string;
+  statusUji: 'Demam' | 'Suspek' | 'Positif NS1/IgM' | 'Negatif';
+  locked?: boolean;
+}
+
+export interface PeHouseInspection {
+  id: string;
+  namaKk: string;
+  noKk: string;
+  noKkBelumDiketahui?: boolean;
+  kontainerDiperiksa: number;
+  kontainerPositif: number;
+  jenisTpaPositif: string[];
+  statusJentik: 'Positif Jentik' | 'Negatif Jentik';
+  isRumahIndeks?: boolean;
 }
 
 export interface PeVectorData {
@@ -99,6 +167,21 @@ export interface PeVectorData {
   rumahPositifJentik: number;
   abj: number;
   tindakLanjut: TindakLanjutType[];
+  kepalaKeluarga?: string;
+  noKk?: string;
+  noKkBelumDiketahui?: boolean;
+  petugasPe?: string;
+  jumlahPenderitaDemam?: number;
+  jumlahSuspekTambahan?: number;
+  kontainerDiperiksa?: number;
+  kontainerPositif?: number;
+  hi?: number;
+  ci?: number;
+  bi?: number;
+  jenisTpaPositif?: string[];
+  daftarSuspek?: PeSuspectContact[];
+  daftarRumah?: PeHouseInspection[];
+  kesimpulanPe?: string;
 }
 
 export interface DbdCase {
@@ -122,6 +205,7 @@ export interface DbdCase {
   puskesmasId: string;
   statusPerawatan?: 'Rawat Jalan' | 'Rawat Inap';
   tipeFaskesPerawat?: 'Puskesmas DTP' | 'Rumah Sakit';
+  faskesPerawatId?: string;
   faskesPerawat: string;
   tanggalSakit: string;
   tanggalMasukFaskes: string;
@@ -132,10 +216,14 @@ export interface DbdCase {
   backdateStatus?: 'Menunggu Persetujuan Dinkes' | 'Disetujui' | 'Ditolak';
   mingguEpidemiologi: number;
   tahun: number;
+  caseCategories?: CaseCategory[];
+  categoryDiagnoses?: CategoryDiagnoses;
   diagnosis: DiagnosisType;
   lab: LabResult;
   statusAkhir: OutcomeStatus;
   tanggalAkhirPemantauan?: string;
+  monitoringStatus?: 'Aktif Dipantau' | 'Selesai Pemantauan' | 'Selesai Perawatan' | 'Dalam Perawatan';
+  monitoringLogs?: DailyMonitoringEntry[];
   pe: PeVectorData;
   verificationStatus: VerificationStatus;
   verificationNote?: string;
@@ -179,10 +267,12 @@ export type ActiveTab =
   | 'dashboard'
   | 'room_puskesmas'
   | 'cases'
+  | 'monitoring'
   | 'recap'
   | 'vector'
   | 'export'
   | 'puskesmas_list'
+  | 'dinkes_profile'
   | 'cms_program'
   | 'cms_berita'
   | 'master'
@@ -304,6 +394,7 @@ export interface LoginFormSettings {
   portalChoiceLabel: string;
   portalDinkesLabel: string;
   portalPuskesmasLabel: string;
+  portalRsLabel: string;
   submitButtonLabel: string;
   forgotPasswordLinkLabel: string;
   forgotPasswordTitle: string;
@@ -319,6 +410,7 @@ export interface DinkesPageSettings {
   navDashboard: string;
   navRoomPuskesmas: string;
   navCases: string;
+  navMonitoring?: string;
   navRecap: string;
   navVector: string;
   navExport: string;
@@ -419,6 +511,21 @@ export interface DinkesPageSettings {
   masterAccAddTitle: string;
   masterAccListTitle: string;
   masterAccListSubtitle: string;
+  navDinkesProfile?: string;
+  instansiNama?: string;
+  instansiKode?: string;
+  tingkatWilayah?: string;
+  kepalaDinkesNama?: string;
+  kepalaDinkesNip?: string;
+  kepalaDinkesPangkat?: string;
+  kabidP2pNama?: string;
+  kabidP2pNip?: string;
+  alamatKantor?: string;
+  teleponKantor?: string;
+  hotlineDbd?: string;
+  emailResmi?: string;
+  websiteResmi?: string;
+  visiMisi?: string;
 }
 
 export interface PuskesmasPageSettings {
@@ -426,6 +533,7 @@ export interface PuskesmasPageSettings {
   sidebarFooterText: string;
   navDashboard: string;
   navCases: string;
+  navMonitoring?: string;
   navRecap: string;
   navVector: string;
   navExport: string;
@@ -514,6 +622,8 @@ export interface PuskesmasPageSettings {
   btnAddWilayah: string;
 }
 
+export type RsPageSettings = PuskesmasPageSettings;
+
 export interface SystemSettings {
   themePresetId: ThemePresetId;
   typographyPresetId: TypographyPresetId;
@@ -523,6 +633,7 @@ export interface SystemSettings {
   loginFormSettings: LoginFormSettings;
   dinkesPageSettings: DinkesPageSettings;
   puskesmasPageSettings: PuskesmasPageSettings;
+  rsPageSettings: RsPageSettings;
 }
 
 export type SettingsSubMenu =
@@ -531,7 +642,8 @@ export type SettingsSubMenu =
   | 'home'
   | 'dinkes_page'
   | 'puskesmas_page'
+  | 'rs_page'
   | 'login_form'
   | 'header';
 
-export type MasterSubMenu = 'wilayah' | 'akun';
+export type MasterSubMenu = 'wilayah' | 'akun' | 'profil_dinkes';

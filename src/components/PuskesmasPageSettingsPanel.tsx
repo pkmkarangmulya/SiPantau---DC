@@ -286,6 +286,11 @@ export function PuskesmasPageSettingsPanel({
                   onChange={(v) => setField('navCases', v)}
                 />
                 <FieldInput
+                  label="Menu Monitoring Kasus"
+                  value={draft.navMonitoring || 'Monitoring Kasus'}
+                  onChange={(v) => setField('navMonitoring', v)}
+                />
+                <FieldInput
                   label="Menu Rekapitulasi"
                   value={draft.navRecap}
                   onChange={(v) => setField('navRecap', v)}

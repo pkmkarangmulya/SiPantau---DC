@@ -169,6 +169,10 @@ export function buildPuskesmasFirestoreFields(pkm: Puskesmas) {
     kategori: truncateBounded(pkm.kategori, 64, 'Non Rawat Inap'),
     phone: truncateBounded(pkm.phone, 32, '-'),
     emailUnit: truncateBounded(pkm.emailUnit, 160, ''),
+    facilityType:
+      pkm.facilityType === 'rs_klinik'
+        ? ('rs_klinik' as const)
+        : ('puskesmas' as const),
     updatedAt: serverTimestamp(),
   };
 }
@@ -213,6 +217,16 @@ function normalizeDateStr(val: string | undefined, fallback = '2026-01-01'): str
   return s.length >= 8 ? s : fallback;
 }
 
+const ALLOWED_CASE_CATEGORIES = ['Dengue', 'Chikungunya', 'Malaria'] as const;
+const ALLOWED_LAB_STATUS = ['Positif', 'Negatif', 'Belum Diperiksa'] as const;
+const ALLOWED_MALARIA_MICRO = [
+  'Belum Diperiksa',
+  'Negatif',
+  'Positif P. falciparum',
+  'Positif P. vivax',
+  'Positif Mix',
+] as const;
+
 export function buildCaseFirestoreUpdatableFields(
   item: DbdCase,
   isAdminActor: boolean
@@ -224,6 +238,51 @@ export function buildCaseFirestoreUpdatableFields(
       )
     )
   ).slice(0, 4);
+
+  const caseCategories = Array.from(
+    new Set(
+      (item.caseCategories ?? ['Dengue']).filter((cat) =>
+        (ALLOWED_CASE_CATEGORIES as readonly string[]).includes(cat)
+      )
+    )
+  ).slice(0, 3);
+
+  const categoryDiagnoses: Record<string, string> = {};
+  if (item.categoryDiagnoses?.dengue) {
+    categoryDiagnoses.dengue = truncateNonEmpty(item.categoryDiagnoses.dengue, 32, 'DBD');
+  }
+  if (item.categoryDiagnoses?.chikungunya) {
+    categoryDiagnoses.chikungunya = truncateNonEmpty(
+      item.categoryDiagnoses.chikungunya,
+      48,
+      'Suspek Chikungunya'
+    );
+  }
+  if (item.categoryDiagnoses?.malaria) {
+    categoryDiagnoses.malaria = truncateNonEmpty(
+      item.categoryDiagnoses.malaria,
+      48,
+      'Suspek Malaria'
+    );
+  }
+
+  const monitoringLogs = (item.monitoringLogs ?? []).slice(0, 60).map((log, idx) => ({
+    id: sanitizeId(log.id || `mon-${idx}`, `mon-${idx}`),
+    tanggalPantau: normalizeDateStr(log.tanggalPantau),
+    hariKe: clampNumber(log.hariKe, 1, 365, idx + 1),
+    suhuTubuh: clampNumber(log.suhuTubuh, 30, 45, 37),
+    ...(log.trombosit !== undefined
+      ? { trombosit: clampNumber(log.trombosit, 0, 2_000_000, 0) }
+      : {}),
+    kondisiKlinis: (['Membaik', 'Stabil', 'Perlu Perhatian', 'Kritis'].includes(
+      log.kondisiKlinis
+    )
+      ? log.kondisiKlinis
+      : 'Stabil') as 'Membaik' | 'Stabil' | 'Perlu Perhatian' | 'Kritis',
+    catatan: truncateBounded(log.catatan, 300, ''),
+    petugasNama: truncateNonEmpty(log.petugasNama, 120, 'Petugas'),
+    createdAt: truncateNonEmpty(log.createdAt, 40, new Date().toISOString()),
+  }));
 
   const shared = {
     nik: truncateNonEmpty(item.nik, 32, '-'),
@@ -237,29 +296,74 @@ export function buildCaseFirestoreUpdatableFields(
     kabupatenKotaId: sanitizeId(item.kabupatenKotaId, 'kab-3205'),
     kecamatanId: sanitizeId(item.kecamatanId, 'kec-320501'),
     kelurahanId: sanitizeId(item.kelurahanId, 'kel-3205011005'),
+    statusPerawatan:
+      item.statusPerawatan === 'Rawat Jalan'
+        ? ('Rawat Jalan' as const)
+        : ('Rawat Inap' as const),
+    tipeFaskesPerawat:
+      item.tipeFaskesPerawat === 'Puskesmas DTP'
+        ? ('Puskesmas DTP' as const)
+        : item.tipeFaskesPerawat === 'Rumah Sakit'
+          ? ('Rumah Sakit' as const)
+          : ('' as const),
+    faskesPerawatId: sanitizeOptionalId(item.faskesPerawatId),
     faskesPerawat: truncateNonEmpty(item.faskesPerawat, 160, '-'),
     tanggalSakit: normalizeDateStr(item.tanggalSakit),
     tanggalMasukFaskes: normalizeDateStr(item.tanggalMasukFaskes),
     tanggalLapor: normalizeDateStr(item.tanggalLapor),
+    isBackdate: Boolean(item.isBackdate),
+    backdateProposedDate: truncateBounded(item.backdateProposedDate, 20, ''),
+    backdateReason: truncateBounded(item.backdateReason, 200, ''),
+    backdateStatus: (['Menunggu Persetujuan Dinkes', 'Disetujui', 'Ditolak'].includes(
+      item.backdateStatus || ''
+    )
+      ? item.backdateStatus
+      : '') as '' | 'Menunggu Persetujuan Dinkes' | 'Disetujui' | 'Ditolak',
     mingguEpidemiologi: clampNumber(item.mingguEpidemiologi, 1, 53, 1),
     tahun: clampNumber(item.tahun, 2000, 2100, 2026),
+    caseCategories,
+    categoryDiagnoses,
     diagnosis: (['DD', 'DBD', 'SSD', 'Suspek'].includes(item.diagnosis)
       ? item.diagnosis
       : 'DBD') as DbdCase['diagnosis'],
     statusAkhir: (['Dirawat', 'Sembuh', 'Meninggal'].includes(item.statusAkhir)
       ? item.statusAkhir
       : 'Dirawat') as DbdCase['statusAkhir'],
+    tanggalAkhirPemantauan: truncateBounded(item.tanggalAkhirPemantauan, 20, ''),
+    monitoringStatus:
+      item.monitoringStatus === 'Selesai Pemantauan'
+        ? ('Selesai Pemantauan' as const)
+        : ('Aktif Dipantau' as const),
+    monitoringLogs,
     lab: {
       trombosit: clampNumber(item.lab?.trombosit, 0, 2_000_000, 0),
       hematokrit: clampNumber(item.lab?.hematokrit, 0, 100, 0),
-      ns1: (['Positif', 'Negatif', 'Belum Diperiksa'].includes(item.lab?.ns1)
+      ns1: ((ALLOWED_LAB_STATUS as readonly string[]).includes(item.lab?.ns1)
         ? item.lab.ns1
         : 'Belum Diperiksa') as DbdCase['lab']['ns1'],
-      igmIgg: (['Positif', 'Negatif', 'Belum Diperiksa'].includes(
-        item.lab?.igmIgg
-      )
+      igmIgg: ((ALLOWED_LAB_STATUS as readonly string[]).includes(item.lab?.igmIgg)
         ? item.lab.igmIgg
         : 'Belum Diperiksa') as DbdCase['lab']['igmIgg'],
+      chikungunyaIgm: ((ALLOWED_LAB_STATUS as readonly string[]).includes(
+        item.lab?.chikungunyaIgm || ''
+      )
+        ? item.lab.chikungunyaIgm
+        : 'Belum Diperiksa') as NonNullable<DbdCase['lab']['chikungunyaIgm']>,
+      chikungunyaPcr: ((ALLOWED_LAB_STATUS as readonly string[]).includes(
+        item.lab?.chikungunyaPcr || ''
+      )
+        ? item.lab.chikungunyaPcr
+        : 'Belum Diperiksa') as NonNullable<DbdCase['lab']['chikungunyaPcr']>,
+      malariaRdt: ((ALLOWED_LAB_STATUS as readonly string[]).includes(
+        item.lab?.malariaRdt || ''
+      )
+        ? item.lab.malariaRdt
+        : 'Belum Diperiksa') as NonNullable<DbdCase['lab']['malariaRdt']>,
+      malariaMikroskopis: ((ALLOWED_MALARIA_MICRO as readonly string[]).includes(
+        item.lab?.malariaMikroskopis || ''
+      )
+        ? item.lab.malariaMikroskopis
+        : 'Belum Diperiksa') as NonNullable<DbdCase['lab']['malariaMikroskopis']>,
     },
     pe: {
       statusPe: (item.pe?.statusPe === 'Sudah PE'
@@ -275,6 +379,123 @@ export function buildCaseFirestoreUpdatableFields(
       ),
       abj: clampNumber(item.pe?.abj, 0, 100, 0),
       tindakLanjut,
+      ...(item.pe?.kepalaKeluarga !== undefined
+        ? { kepalaKeluarga: truncateBounded(item.pe.kepalaKeluarga, 120, '') }
+        : {}),
+      ...(item.pe?.noKk !== undefined
+        ? { noKk: truncateBounded(item.pe.noKk, 24, '') }
+        : {}),
+      ...(item.pe?.noKkBelumDiketahui !== undefined
+        ? { noKkBelumDiketahui: Boolean(item.pe.noKkBelumDiketahui) }
+        : {}),
+      ...(item.pe?.petugasPe !== undefined
+        ? { petugasPe: truncateBounded(item.pe.petugasPe, 120, '') }
+        : {}),
+      ...(item.pe?.jumlahPenderitaDemam !== undefined
+        ? {
+            jumlahPenderitaDemam: clampNumber(
+              item.pe.jumlahPenderitaDemam,
+              0,
+              10_000,
+              0
+            ),
+          }
+        : {}),
+      ...(item.pe?.jumlahSuspekTambahan !== undefined
+        ? {
+            jumlahSuspekTambahan: clampNumber(
+              item.pe.jumlahSuspekTambahan,
+              0,
+              10_000,
+              0
+            ),
+          }
+        : {}),
+      ...(item.pe?.kontainerDiperiksa !== undefined
+        ? {
+            kontainerDiperiksa: clampNumber(
+              item.pe.kontainerDiperiksa,
+              0,
+              100_000,
+              0
+            ),
+          }
+        : {}),
+      ...(item.pe?.kontainerPositif !== undefined
+        ? {
+            kontainerPositif: clampNumber(
+              item.pe.kontainerPositif,
+              0,
+              100_000,
+              0
+            ),
+          }
+        : {}),
+      ...(item.pe?.hi !== undefined
+        ? { hi: clampNumber(item.pe.hi, 0, 100, 0) }
+        : {}),
+      ...(item.pe?.ci !== undefined
+        ? { ci: clampNumber(item.pe.ci, 0, 100, 0) }
+        : {}),
+      ...(item.pe?.bi !== undefined
+        ? { bi: clampNumber(item.pe.bi, 0, 10_000, 0) }
+        : {}),
+      ...(item.pe?.jenisTpaPositif !== undefined
+        ? {
+            jenisTpaPositif: item.pe.jenisTpaPositif
+              .slice(0, 10)
+              .map((t) => truncateBounded(t, 64, ''))
+              .filter(Boolean),
+          }
+        : {}),
+      ...(item.pe?.daftarSuspek !== undefined
+        ? {
+            daftarSuspek: item.pe.daftarSuspek.slice(0, 50).map((s, idx) => ({
+              id: sanitizeId(s.id || `spk-${idx}`, `spk-${idx}`),
+              nama: truncateNonEmpty(s.nama, 120, 'Suspek'),
+              nik: truncateBounded(s.nik, 24, ''),
+              nikBelumDiketahui: Boolean(s.nikBelumDiketahui),
+              tanggalLahir: truncateBounded(s.tanggalLahir, 20, ''),
+              umur: clampNumber(s.umur, 0, 150, 0),
+              kelompokUsia: truncateBounded(s.kelompokUsia, 32, ''),
+              jenisKelamin: s.jenisKelamin === 'P' ? 'P' : ('L' as const),
+              hubunganAlamat: truncateBounded(s.hubunganAlamat, 120, '-'),
+              gejala: truncateBounded(s.gejala, 120, 'Demam'),
+              statusUji: (
+                ['Demam', 'Suspek', 'Positif NS1/IgM', 'Negatif'].includes(
+                  s.statusUji
+                )
+                  ? s.statusUji
+                  : 'Demam'
+              ) as 'Demam' | 'Suspek' | 'Positif NS1/IgM' | 'Negatif',
+              locked: Boolean(s.locked),
+            })),
+          }
+        : {}),
+      ...(item.pe?.daftarRumah !== undefined
+        ? {
+            daftarRumah: item.pe.daftarRumah.slice(0, 100).map((r, idx) => ({
+              id: sanitizeId(r.id || `rmh-${idx}`, `rmh-${idx}`),
+              namaKk: truncateNonEmpty(r.namaKk, 120, 'KK'),
+              noKk: truncateBounded(r.noKk, 24, ''),
+              noKkBelumDiketahui: Boolean(r.noKkBelumDiketahui),
+              kontainerDiperiksa: clampNumber(r.kontainerDiperiksa, 0, 1000, 0),
+              kontainerPositif: clampNumber(r.kontainerPositif, 0, 1000, 0),
+              jenisTpaPositif: (r.jenisTpaPositif ?? [])
+                .slice(0, 10)
+                .map((t) => truncateBounded(t, 64, ''))
+                .filter(Boolean),
+              statusJentik:
+                r.statusJentik === 'Positif Jentik'
+                  ? ('Positif Jentik' as const)
+                  : ('Negatif Jentik' as const),
+              isRumahIndeks: Boolean(r.isRumahIndeks),
+            })),
+          }
+        : {}),
+      ...(item.pe?.kesimpulanPe !== undefined
+        ? { kesimpulanPe: truncateBounded(item.pe.kesimpulanPe, 300, '') }
+        : {}),
     },
     verificationNote: truncateBounded(item.verificationNote, 500, ''),
     catatan: truncateBounded(item.catatan, 500, ''),
@@ -338,6 +559,7 @@ export function buildAppSettingsFirestoreFields(
     loginFormSettings: settings.loginFormSettings,
     dinkesPageSettings: settings.dinkesPageSettings,
     puskesmasPageSettings: settings.puskesmasPageSettings,
+    rsPageSettings: settings.rsPageSettings,
     updatedByUid: sanitizeId(uid, 'admin'),
     updatedAt: serverTimestamp(),
   };

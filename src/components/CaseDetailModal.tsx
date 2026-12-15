@@ -73,10 +73,23 @@ export function CaseDetailModal({
     ? `${kelObj.jenis === 'Desa' ? 'Desa' : 'Kel.'} ${kelObj.name}`
     : '-';
 
+  const unitClean = (currentUser.unitName || '')
+    .replace(/\s*\(Mode Admin\)\s*$/i, '')
+    .trim()
+    .toLowerCase();
+  const isOwnerUnit =
+    currentUser.role === 'puskesmas'
+      ? currentUser.puskesmasId === dbdCase.puskesmasId
+      : currentUser.role === 'rumah_sakit'
+        ? dbdCase.puskesmasId === currentUser.puskesmasId ||
+          dbdCase.reportedByUserId === currentUser.id ||
+          (Boolean(unitClean) &&
+            (dbdCase.faskesPerawat || '').trim().toLowerCase() === unitClean)
+        : false;
+
   const canEdit =
     currentUser.role === 'dinkes' ||
-    (currentUser.puskesmasId === dbdCase.puskesmasId &&
-      dbdCase.verificationStatus !== 'Terverifikasi');
+    (isOwnerUnit && dbdCase.verificationStatus !== 'Terverifikasi');
 
   const handleAction = (status: VerificationStatus) => {
     onVerify(dbdCase.id, status, note, dbdCase.isKlbFlag);
@@ -216,9 +229,31 @@ export function CaseDetailModal({
               </h3>
               <dl className="space-y-2 text-xs">
                 <div className="flex justify-between gap-4 py-1 border-b border-kemenkes-900/10">
-                  <dt className="text-slate-600 font-medium">Diagnosis / Status Akhir</dt>
-                  <dd className="font-semibold text-kemenkes-950">
-                    {dbdCase.diagnosis} ·{' '}
+                  <dt className="text-slate-600 font-medium">Kategori Kasus</dt>
+                  <dd className="font-semibold text-kemenkes-950 text-right">
+                    {(dbdCase.caseCategories && dbdCase.caseCategories.length > 0
+                      ? dbdCase.caseCategories
+                      : ['Dengue']
+                    ).join(', ')}
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-4 py-1 border-b border-kemenkes-900/10">
+                  <dt className="text-slate-600 font-medium">Diagnosa / Status Akhir</dt>
+                  <dd className="font-semibold text-kemenkes-950 text-right">
+                    {(() => {
+                      const diags: string[] = [];
+                      if (dbdCase.categoryDiagnoses?.dengue) {
+                        diags.push(`Dengue: ${dbdCase.categoryDiagnoses.dengue}`);
+                      }
+                      if (dbdCase.categoryDiagnoses?.chikungunya) {
+                        diags.push(dbdCase.categoryDiagnoses.chikungunya);
+                      }
+                      if (dbdCase.categoryDiagnoses?.malaria) {
+                        diags.push(dbdCase.categoryDiagnoses.malaria);
+                      }
+                      return diags.length > 0 ? diags.join(', ') : dbdCase.diagnosis;
+                    })()}{' '}
+                    ·{' '}
                     <span
                       className={
                         dbdCase.statusAkhir === 'Meninggal'
@@ -233,39 +268,109 @@ export function CaseDetailModal({
                   </dd>
                 </div>
                 <div className="flex justify-between gap-4 py-1 border-b border-kemenkes-900/10">
-                  <dt className="text-slate-600 font-medium">Tgl Sakit / Masuk RS / Lapor</dt>
+                  <dt className="text-slate-600 font-medium">Onset / Masuk RS / Pencatatan</dt>
                   <dd className="font-mono tabular-nums font-medium text-kemenkes-950 text-right">
                     {formatDateId(dbdCase.tanggalSakit)} ·{' '}
                     {formatDateId(dbdCase.tanggalMasukFaskes)} ·{' '}
                     {formatDateId(dbdCase.tanggalLapor)}
                   </dd>
                 </div>
-                <div className="flex justify-between gap-4 py-1 border-b border-kemenkes-900/10">
-                  <dt className="text-slate-600 font-medium">Trombosit & Hematokrit</dt>
-                  <dd className="font-mono tabular-nums font-medium text-kemenkes-950">
-                    {formatNumberId(dbdCase.lab.trombosit)} /uL ·{' '}
-                    {dbdCase.lab.hematokrit}%
-                  </dd>
-                </div>
-                <div className="flex justify-between gap-4 py-1 border-b border-kemenkes-900/10">
-                  <dt className="text-slate-600 font-medium">NS1 / Serologi IgM-IgG</dt>
-                  <dd className="font-medium text-kemenkes-950">
-                    NS1 {dbdCase.lab.ns1} · IgM/IgG {dbdCase.lab.igmIgg}
-                  </dd>
-                </div>
+                {(!dbdCase.caseCategories ||
+                  dbdCase.caseCategories.includes('Dengue')) && (
+                  <>
+                    <div className="flex justify-between gap-4 py-1 border-b border-kemenkes-900/10">
+                      <dt className="text-slate-600 font-medium">Trombosit & Hematokrit</dt>
+                      <dd className="font-mono tabular-nums font-medium text-kemenkes-950">
+                        {formatNumberId(dbdCase.lab.trombosit)} /uL ·{' '}
+                        {dbdCase.lab.hematokrit}%
+                      </dd>
+                    </div>
+                    <div className="flex justify-between gap-4 py-1 border-b border-kemenkes-900/10">
+                      <dt className="text-slate-600 font-medium">NS1 / IgM-IgG Dengue</dt>
+                      <dd className="font-medium text-kemenkes-950">
+                        NS1 {dbdCase.lab.ns1} · IgM/IgG {dbdCase.lab.igmIgg}
+                      </dd>
+                    </div>
+                  </>
+                )}
+                {dbdCase.caseCategories?.includes('Chikungunya') && (
+                  <div className="flex justify-between gap-4 py-1 border-b border-kemenkes-900/10">
+                    <dt className="text-slate-600 font-medium">Lab Chikungunya</dt>
+                    <dd className="font-medium text-kemenkes-950 text-right">
+                      IgM {dbdCase.lab.chikungunyaIgm || 'Belum Diperiksa'} · PCR{' '}
+                      {dbdCase.lab.chikungunyaPcr || 'Belum Diperiksa'}
+                    </dd>
+                  </div>
+                )}
+                {dbdCase.caseCategories?.includes('Malaria') && (
+                  <div className="flex justify-between gap-4 py-1 border-b border-kemenkes-900/10">
+                    <dt className="text-slate-600 font-medium">Lab Malaria</dt>
+                    <dd className="font-medium text-kemenkes-950 text-right">
+                      RDT {dbdCase.lab.malariaRdt || 'Belum Diperiksa'} · Mikroskopis{' '}
+                      {dbdCase.lab.malariaMikroskopis || 'Belum Diperiksa'}
+                    </dd>
+                  </div>
+                )}
                 <div className="flex justify-between gap-4 py-1 border-b border-kemenkes-900/10">
                   <dt className="text-slate-600 font-medium">Penyelidikan Epidemiologi</dt>
-                  <dd className="font-medium text-kemenkes-950 tabular-nums">
+                  <dd className="font-medium text-kemenkes-950 tabular-nums text-right">
                     {dbdCase.pe.statusPe}
                     {dbdCase.pe.statusPe === 'Sudah PE'
                       ? ` (${formatDateId(dbdCase.pe.tanggalPe)}) · ABJ ${formatDecimalId(dbdCase.pe.abj, 1)}%`
                       : ''}
                   </dd>
                 </div>
+                {dbdCase.pe.statusPe === 'Sudah PE' && dbdCase.pe.kepalaKeluarga && (
+                  <div className="flex justify-between gap-4 py-1 border-b border-kemenkes-900/10">
+                    <dt className="text-slate-600 font-medium">KK Indeks / No. KK</dt>
+                    <dd className="font-medium text-kemenkes-950 font-mono tabular-nums text-right">
+                      {dbdCase.pe.kepalaKeluarga} ·{' '}
+                      {dbdCase.pe.noKkBelumDiketahui || dbdCase.pe.noKk === '0000000000000000'
+                        ? 'No KK Belum Diketahui'
+                        : dbdCase.pe.noKk || '-'}
+                    </dd>
+                  </div>
+                )}
+                {dbdCase.pe.statusPe === 'Sudah PE' && (
+                  <div className="flex justify-between gap-4 py-1 border-b border-kemenkes-900/10">
+                    <dt className="text-slate-600 font-medium">Rumah Diperiksa / Positif</dt>
+                    <dd className="font-mono font-medium text-kemenkes-950 tabular-nums text-right">
+                      {dbdCase.pe.rumahDiperiksa} rumah ({dbdCase.pe.rumahPositifJentik} positif)
+                    </dd>
+                  </div>
+                )}
+                {dbdCase.pe.statusPe === 'Sudah PE' &&
+                  (dbdCase.pe.hi !== undefined ||
+                    dbdCase.pe.ci !== undefined ||
+                    dbdCase.pe.bi !== undefined) && (
+                    <div className="flex justify-between gap-4 py-1 border-b border-kemenkes-900/10">
+                      <dt className="text-slate-600 font-medium">Indeks Vektor (HI/CI/BI)</dt>
+                      <dd className="font-mono font-medium text-kemenkes-950 tabular-nums text-right">
+                        HI {formatDecimalId(dbdCase.pe.hi ?? 0, 1)}% · CI{' '}
+                        {formatDecimalId(dbdCase.pe.ci ?? 0, 1)}% · BI{' '}
+                        {formatDecimalId(dbdCase.pe.bi ?? 0, 1)}
+                      </dd>
+                    </div>
+                  )}
+                {dbdCase.pe.statusPe === 'Sudah PE' && dbdCase.pe.kesimpulanPe && (
+                  <div className="flex justify-between gap-4 py-1 border-b border-kemenkes-900/10">
+                    <dt className="text-slate-600 font-medium">Kesimpulan PE</dt>
+                    <dd className="font-medium text-kemenkes-950 text-right">
+                      {dbdCase.pe.kesimpulanPe}
+                    </dd>
+                  </div>
+                )}
                 <div className="flex justify-between gap-4 py-1 border-b border-kemenkes-900/10">
                   <dt className="text-slate-600 font-medium">Tindak Lanjut</dt>
                   <dd className="font-medium text-kemenkes-950 text-right">
                     {dbdCase.pe.tindakLanjut.join(', ') || '-'}
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-4 py-1 border-b border-kemenkes-900/10">
+                  <dt className="text-slate-600 font-medium">Pemantauan Kasus</dt>
+                  <dd className="font-medium text-kemenkes-950 text-right">
+                    {dbdCase.monitoringStatus || 'Aktif Dipantau'} ·{' '}
+                    {(dbdCase.monitoringLogs || []).length} log harian
                   </dd>
                 </div>
                 {dbdCase.tanggalAkhirPemantauan && (

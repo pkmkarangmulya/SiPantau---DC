@@ -24,6 +24,7 @@ import {
   Kelurahan,
   Puskesmas,
   PuskesmasPageSettings,
+  RsPageSettings,
   UserAccount,
   VerificationStatus,
 } from '../types/dbd';
@@ -37,6 +38,7 @@ import {
 import {
   DEFAULT_DINKES_PAGE_SETTINGS,
   DEFAULT_PUSKESMAS_PAGE_SETTINGS,
+  DEFAULT_RS_PAGE_SETTINGS,
 } from '../utils/themeRegistry';
 
 interface CasesViewProps {
@@ -48,6 +50,7 @@ interface CasesViewProps {
   kelurahanList: Kelurahan[];
   dinkesSettings?: DinkesPageSettings;
   puskesmasSettings?: PuskesmasPageSettings;
+  rsSettings?: RsPageSettings;
   onOpenNewCase: () => void;
   onSelectCase: (dbdCase: DbdCase) => void;
   onEditCase: (dbdCase: DbdCase) => void;
@@ -70,6 +73,7 @@ export function CasesView({
   kelurahanList,
   dinkesSettings = DEFAULT_DINKES_PAGE_SETTINGS,
   puskesmasSettings = DEFAULT_PUSKESMAS_PAGE_SETTINGS,
+  rsSettings = DEFAULT_RS_PAGE_SETTINGS,
   onOpenNewCase,
   onSelectCase,
   onEditCase,
@@ -82,8 +86,10 @@ export function CasesView({
   onQuickVerify,
   onBackToDinkes,
 }: CasesViewProps) {
-  const cfg =
-    currentUser.role === 'dinkes' ? dinkesSettings : puskesmasSettings;
+  const isDinkes = currentUser.role === 'dinkes';
+  const isRs = currentUser.role === 'rumah_sakit';
+  const unitCfg = isRs ? rsSettings : puskesmasSettings;
+  const cfg = isDinkes ? dinkesSettings : unitCfg;
 
   // Filter State
   const [search, setSearch] = useState('');
@@ -132,9 +138,13 @@ export function CasesView({
   }, [scopedCases]);
 
   const filterKecOptions = useMemo(() => {
+    if (isRs) {
+      const kabId = currentUser.kabupatenKotaId || 'kab-3205';
+      return kecamatanList.filter((k) => k.kabupatenKotaId === kabId);
+    }
     if (selectedKab === 'all') return kecamatanList;
     return kecamatanList.filter((k) => k.kabupatenKotaId === selectedKab);
-  }, [kecamatanList, selectedKab]);
+  }, [kecamatanList, selectedKab, isRs, currentUser.kabupatenKotaId]);
 
   const filterKelOptions = useMemo(() => {
     if (currentUser.role === 'puskesmas' && currentUser.puskesmasId) {
@@ -270,7 +280,7 @@ export function CasesView({
           </div>
 
           <div className="flex items-center gap-2 self-start">
-            {/* Quick Home button for Puskesmas */}
+            {/* Quick Home button for Puskesmas / Rumah Sakit */}
             {onBackToDinkes && (
               <button
                 type="button"
@@ -279,7 +289,7 @@ export function CasesView({
                 className="px-4 py-2 text-sm font-semibold bg-kemenkes-50 hover:bg-kemenkes-100 border border-kemenkes-200 text-kemenkes-900 rounded-xl transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 shadow-xs"
               >
                 <Home className="w-4 h-4 text-kemenkes-700" />
-                <span>{puskesmasSettings.homeButtonLabel}</span>
+                <span>{unitCfg.homeButtonLabel}</span>
               </button>
             )}
           </div>
@@ -350,43 +360,43 @@ export function CasesView({
           />
         </div>
 
-        {currentUser.role === 'dinkes' && (
-          <>
-            <select
-              aria-label="Filter Kabupaten/Kota"
-              value={selectedKab}
-              onChange={(e) => {
-                setSelectedKab(e.target.value);
-                setSelectedKec('all');
-                setSelectedKel('all');
-              }}
-              className="px-3 py-2 text-sm bg-white border border-slate-300 rounded-xl text-slate-800 focus:outline-none focus:ring-2 focus:ring-kemenkes-600"
-            >
-              <option value="all">Semua Kab/Kota (Jabar)</option>
-              {kabupatenKotaList.map((kab) => (
-                <option key={kab.id} value={kab.id}>
-                  {kab.name}
-                </option>
-              ))}
-            </select>
+        {isDinkes && (
+          <select
+            aria-label="Filter Kabupaten/Kota"
+            value={selectedKab}
+            onChange={(e) => {
+              setSelectedKab(e.target.value);
+              setSelectedKec('all');
+              setSelectedKel('all');
+            }}
+            className="px-3 py-2 text-sm bg-white border border-slate-300 rounded-xl text-slate-800 focus:outline-none focus:ring-2 focus:ring-kemenkes-600"
+          >
+            <option value="all">Semua Kab/Kota (Jabar)</option>
+            {kabupatenKotaList.map((kab) => (
+              <option key={kab.id} value={kab.id}>
+                {kab.name}
+              </option>
+            ))}
+          </select>
+        )}
 
-            <select
-              aria-label="Filter Kecamatan"
-              value={selectedKec}
-              onChange={(e) => {
-                setSelectedKec(e.target.value);
-                setSelectedKel('all');
-              }}
-              className="px-3 py-2 text-sm bg-white border border-slate-300 rounded-xl text-slate-800 focus:outline-none focus:ring-2 focus:ring-kemenkes-600"
-            >
-              <option value="all">Semua Kecamatan</option>
-              {filterKecOptions.map((k) => (
-                <option key={k.id} value={k.id}>
-                  Kec. {k.name}
-                </option>
-              ))}
-            </select>
-          </>
+        {(isDinkes || isRs) && (
+          <select
+            aria-label="Filter Kecamatan"
+            value={selectedKec}
+            onChange={(e) => {
+              setSelectedKec(e.target.value);
+              setSelectedKel('all');
+            }}
+            className="px-3 py-2 text-sm bg-white border border-slate-300 rounded-xl text-slate-800 focus:outline-none focus:ring-2 focus:ring-kemenkes-600"
+          >
+            <option value="all">Semua Kecamatan</option>
+            {filterKecOptions.map((k) => (
+              <option key={k.id} value={k.id}>
+                Kec. {k.name}
+              </option>
+            ))}
+          </select>
         )}
 
         {(currentUser.role === 'puskesmas' || filterKelOptions.length > 0) && (
@@ -509,8 +519,8 @@ export function CasesView({
                 {/* 5. Tanggal Lahir, Usia & Kelompok Usia (Bergabung) */}
                 <th className="py-3 px-3 whitespace-nowrap">Tgl Lahir & Usia</th>
 
-                {/* 6. Tanggal Laporan */}
-                <th className="py-3 px-3 whitespace-nowrap">Tanggal Laporan</th>
+                {/* 6. Tanggal Pencatatan */}
+                <th className="py-3 px-3 whitespace-nowrap">Tanggal Pencatatan</th>
 
                 {/* 7. Data Puskesmas / Klinik / RS Pelapor & Wilayah */}
                 <th className="py-3 px-3">Faskes Pelapor & Wilayah</th>
@@ -524,22 +534,27 @@ export function CasesView({
                 {/* 10. PE & ABJ */}
                 <th className="py-3 px-3 whitespace-nowrap">PE & ABJ</th>
 
-                {/* 11. Status Perawatan / Pemantauan */}
+                {/* 11. Status Perawatan */}
                 <th className="py-3 px-3 whitespace-nowrap">
-                  <span className="block">Status Perawatan</span>
-                  <span className="block">/ Pemantauan</span>
+                  Status Perawatan
                 </th>
 
-                {/* 12. Status Akhir & Tanggal Akhir (Format 2 Baris) */}
+                {/* 12. Status Monitoring & Tanggal Monitoring */}
+                <th className="py-3 px-3 whitespace-nowrap">
+                  <span className="block">Status Monitoring</span>
+                  <span className="block">& Tanggal Monitoring</span>
+                </th>
+
+                {/* 13. Status Akhir & Tanggal (Otomatis dari Monitoring Kasus) */}
                 <th className="py-3 px-3 whitespace-nowrap">
                   <span className="block">Status Akhir</span>
-                  <span className="block">& Tanggal Akhir</span>
+                  <span className="block">& Tanggal</span>
                 </th>
 
-                {/* 13. Verifikasi */}
+                {/* 14. Verifikasi */}
                 <th className="py-3 px-3 whitespace-nowrap">Verifikasi</th>
 
-                {/* 14. Tombol Aksi (Edit & Hapus) */}
+                {/* 15. Tombol Aksi (Edit & Hapus) */}
                 <th className="py-3 px-3 text-center whitespace-nowrap">Aksi</th>
               </tr>
             </thead>
@@ -656,7 +671,7 @@ export function CasesView({
                         })()}
                       </div>
                       <div className="text-[11px] text-slate-500 mt-0.5">
-                        RS Perawat: {c.faskesPerawat || '-'}
+                        Faskes/RS Perawat: {c.faskesPerawat || '-'}
                       </div>
                     </td>
 
@@ -673,10 +688,47 @@ export function CasesView({
                     {/* 9. Diag. & Lab */}
                     <td className="py-3 px-3 whitespace-nowrap">
                       <div className="text-xs font-bold text-kemenkes-950">
-                        {c.diagnosis} · NS1 {c.lab.ns1}
+                        {(() => {
+                          const cats =
+                            c.caseCategories && c.caseCategories.length > 0
+                              ? c.caseCategories
+                              : ['Dengue'];
+                          const diagParts: string[] = [];
+                          if (c.categoryDiagnoses?.dengue) {
+                            diagParts.push(c.categoryDiagnoses.dengue);
+                          }
+                          if (c.categoryDiagnoses?.chikungunya) {
+                            diagParts.push(c.categoryDiagnoses.chikungunya);
+                          }
+                          if (c.categoryDiagnoses?.malaria) {
+                            diagParts.push(c.categoryDiagnoses.malaria);
+                          }
+                          return diagParts.length > 0
+                            ? `${cats.join(', ')} (${diagParts.join(' · ')})`
+                            : c.diagnosis;
+                        })()}
                       </div>
                       <div className="text-xs font-mono tabular-nums text-slate-600 mt-0.5">
-                        Trombosit {formatNumberId(c.lab.trombosit)} /uL
+                        {(!c.caseCategories || c.caseCategories.includes('Dengue')) && (
+                          <span>
+                            NS1 {c.lab.ns1} · Tr {formatNumberId(c.lab.trombosit)} /uL
+                          </span>
+                        )}
+                        {c.caseCategories?.includes('Chikungunya') && (
+                          <span>
+                            {!c.caseCategories.includes('Dengue') ? '' : ' · '}IgM Chik{' '}
+                            {c.lab.chikungunyaIgm || 'Belum Diperiksa'}
+                          </span>
+                        )}
+                        {c.caseCategories?.includes('Malaria') && (
+                          <span>
+                            {!c.caseCategories.includes('Dengue') &&
+                            !c.caseCategories.includes('Chikungunya')
+                              ? ''
+                              : ' · '}
+                            RDT Mal {c.lab.malariaRdt || 'Belum Diperiksa'}
+                          </span>
+                        )}
                       </div>
                     </td>
 
@@ -698,36 +750,130 @@ export function CasesView({
                       </div>
                     </td>
 
-                    {/* 11. Status Perawatan / Pemantauan */}
+                    {/* 11. Status Perawatan & Tanggal Masuk Faskes */}
                     <td className="py-3 px-3 whitespace-nowrap">
                       {c.statusPerawatan === 'Rawat Jalan' ? (
                         <span className="inline-block text-xs font-semibold px-2.5 py-0.5 rounded-md bg-sky-100 text-sky-800 border border-sky-200">
-                          Pemantauan
+                          Rawat Jalan
                         </span>
                       ) : (
                         <span className="inline-block text-xs font-semibold px-2.5 py-0.5 rounded-md bg-indigo-100 text-indigo-800 border border-indigo-200">
-                          Perawatan
+                          Rawat Inap
                         </span>
                       )}
-                    </td>
-
-                    {/* 12. Status Akhir & Tanggal Akhir (Format 2 Baris) */}
-                    <td className="py-3 px-3 whitespace-nowrap">
-                      <span
-                        className={`inline-block text-xs font-semibold px-2 py-0.5 rounded-md ${
-                          c.statusAkhir === 'Meninggal'
-                            ? 'bg-red-100 text-red-700 border border-red-200'
-                            : 'bg-teal-100 text-teal-800 border border-teal-200'
-                        }`}
-                      >
-                        {c.statusAkhir === 'Meninggal' ? 'Meninggal' : 'Sembuh'}
-                      </span>
-                      <div className="text-[11px] font-mono text-slate-600 mt-1">
-                        Tanggal Akhir:{' '}
+                      <div className="text-[11px] font-mono tabular-nums text-slate-600 mt-1">
+                        Masuk:{' '}
                         <span className="font-semibold text-slate-800">
-                          {formatDateId(c.tanggalAkhirPemantauan || c.tanggalLapor)}
+                          {c.tanggalMasukFaskes
+                            ? formatDateId(c.tanggalMasukFaskes)
+                            : '-'}
                         </span>
                       </div>
+                    </td>
+
+                    {/* 12. Status Monitoring & Tanggal Monitoring */}
+                    <td className="py-3 px-3 max-w-[240px]">
+                      {(() => {
+                        const isFinalized = c.statusAkhir === 'Sembuh' || c.statusAkhir === 'Meninggal';
+                        const statusLabel = isFinalized
+                          ? 'Selesai Perawatan'
+                          : c.statusPerawatan === 'Rawat Jalan'
+                            ? 'Aktif Dipantau'
+                            : 'Dalam Perawatan';
+                        const logs = c.monitoringLogs || [];
+                        return (
+                          <div className="space-y-1.5 py-0.5">
+                            <div>
+                              <span
+                                className={`inline-block text-xs font-semibold px-2 py-0.5 rounded-md border ${
+                                  isFinalized
+                                    ? 'bg-teal-100 text-teal-800 border-teal-200'
+                                    : c.statusPerawatan === 'Rawat Jalan'
+                                      ? 'bg-sky-50 text-sky-800 border-sky-200'
+                                      : 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                                }`}
+                              >
+                                {statusLabel}
+                              </span>
+                            </div>
+
+                            <div className="text-[11px] font-medium text-slate-800 flex items-center gap-1">
+                              <Building2 className="w-3 h-3 text-teal-700 shrink-0" />
+                              <span className="truncate">{c.faskesPerawat || '-'}</span>
+                            </div>
+
+                            {/* Histori Log Pemantauan Harian */}
+                            {logs.length > 0 ? (
+                              <div className="space-y-1 mt-1 max-h-36 overflow-y-auto pr-1">
+                                {logs.map((log) => (
+                                  <div
+                                    key={log.id}
+                                    className="p-1.5 rounded bg-slate-50 border border-slate-200 text-[11px] font-mono tabular-nums space-y-0.5"
+                                  >
+                                    <div className="flex items-center justify-between font-bold text-slate-900">
+                                      <span>
+                                        {formatDateId(log.tanggalPantau)} (H-{log.hariKe})
+                                      </span>
+                                      <span
+                                        className={
+                                          log.kondisiKlinis === 'Kritis'
+                                            ? 'text-red-700'
+                                            : log.kondisiKlinis === 'Perlu Perhatian'
+                                              ? 'text-amber-700'
+                                              : 'text-emerald-700'
+                                        }
+                                      >
+                                        {log.kondisiKlinis}
+                                      </span>
+                                    </div>
+                                    <div className="text-slate-600">
+                                      Suhu {log.suhuTubuh}°C
+                                      {log.trombosit ? ` · Tr ${formatNumberId(log.trombosit)}` : ''}
+                                    </div>
+                                    {log.catatan && (
+                                      <div className="text-slate-500 font-sans italic truncate">
+                                        {log.catatan}
+                                      </div>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            ) : (
+                              <div className="text-[11px] text-slate-500 italic">
+                                Belum ada riwayat pantau harian
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
+                    </td>
+
+                    {/* 13. Status Akhir & Tanggal (Otomatis dari Monitoring Kasus) */}
+                    <td className="py-3 px-3 whitespace-nowrap">
+                      {c.statusAkhir === 'Sembuh' ||
+                      c.statusAkhir === 'Meninggal' ? (
+                        <>
+                          <span
+                            className={`inline-block text-xs font-semibold px-2 py-0.5 rounded-md border ${
+                              c.statusAkhir === 'Meninggal'
+                                ? 'bg-red-100 text-red-700 border-red-200'
+                                : 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                            }`}
+                          >
+                            {c.statusAkhir}
+                          </span>
+                          <div className="text-[11px] font-mono tabular-nums text-slate-600 mt-1">
+                            <span className="font-semibold text-slate-800">
+                              {formatDateId(
+                                c.tanggalAkhirPemantauan ||
+                                  c.updatedAt.slice(0, 10)
+                              )}
+                            </span>
+                          </div>
+                        </>
+                      ) : (
+                        <span className="text-xs font-mono text-slate-400">-</span>
+                      )}
                     </td>
 
                     {/* 13. Verifikasi */}
@@ -793,7 +939,7 @@ export function CasesView({
               })}
               {filteredCases.length === 0 && (
                 <tr>
-                  <td colSpan={14} className="py-12 text-center">
+                  <td colSpan={15} className="py-12 text-center">
                     <p className="text-sm font-medium text-slate-700">
                       Tidak ditemukan data kasus sesuai filter saat ini.
                     </p>
@@ -824,7 +970,7 @@ export function CasesView({
                     Permintaan Persetujuan Backdate Tanggal Pelaporan
                   </h3>
                   <p className="text-xs text-amber-800">
-                    Persetujuan perubahan tanggal lapor kasus DBD dari unit Puskesmas
+                    Persetujuan perubahan tanggal lapor kasus DBD dari unit Puskesmas / Rumah Sakit
                   </p>
                 </div>
               </div>
@@ -878,7 +1024,7 @@ export function CasesView({
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                       <div className="p-2.5 rounded-lg bg-white border border-slate-200">
-                        <div className="text-slate-500 font-medium">Tanggal Lapor Tercatat:</div>
+                        <div className="text-slate-500 font-medium">Tanggal Pencatatan Tercatat:</div>
                         <div className="text-slate-900 font-bold font-mono text-sm mt-0.5">
                           {formatDateId(item.tanggalLapor)}
                         </div>

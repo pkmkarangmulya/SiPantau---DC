@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   Activity,
+  Bell,
   Building2,
   ChevronDown,
   ClipboardList,
@@ -15,6 +16,7 @@ import {
   PanelTop,
   ShieldCheck,
   SlidersHorizontal,
+  Stethoscope,
   Type,
   Users,
   X,
@@ -25,12 +27,14 @@ import {
   MasterSubMenu,
   Puskesmas,
   PuskesmasPageSettings,
+  RsPageSettings,
   SettingsSubMenu,
   UserAccount,
 } from '../types/dbd';
 import {
   DEFAULT_DINKES_PAGE_SETTINGS,
   DEFAULT_PUSKESMAS_PAGE_SETTINGS,
+  DEFAULT_RS_PAGE_SETTINGS,
 } from '../utils/themeRegistry';
 
 interface SidebarProps {
@@ -49,11 +53,13 @@ interface SidebarProps {
   onSelectPuskesmasSubMenu: (sub: 'puskesmas' | 'rs_klinik') => void;
   pendingVerifyCount: number;
   pendingPeCount: number;
+  pendingMonitoringCount?: number;
   mobileOpen: boolean;
   onCloseMobile: () => void;
   puskesmasList: Puskesmas[];
   dinkesSettings?: DinkesPageSettings;
   puskesmasSettings?: PuskesmasPageSettings;
+  rsSettings?: RsPageSettings;
 }
 
 const PUSKESMAS_SUB_MENU_ITEMS: {
@@ -72,6 +78,7 @@ const MASTER_SUB_MENU_ITEMS: {
 }[] = [
   { id: 'wilayah', label: 'Master Wilayah', icon: MapPin },
   { id: 'akun', label: 'Data Akun', icon: Users },
+  { id: 'profil_dinkes', label: 'Profil Dinkes', icon: ShieldCheck },
 ];
 
 const SETTINGS_SUB_MENU_ITEMS: {
@@ -84,6 +91,7 @@ const SETTINGS_SUB_MENU_ITEMS: {
   { id: 'home', label: 'Halaman Beranda', icon: LayoutTemplate },
   { id: 'dinkes_page', label: 'Setting Halaman Dinkes', icon: Building2 },
   { id: 'puskesmas_page', label: 'Setting Halaman Puskesmas', icon: Hospital },
+  { id: 'rs_page', label: 'Setting Halaman RS', icon: Stethoscope },
   { id: 'login_form', label: 'Form Login', icon: Lock },
   { id: 'header', label: 'Top Header Bar', icon: PanelTop },
 ];
@@ -104,13 +112,17 @@ export function Sidebar({
   onSelectPuskesmasSubMenu,
   pendingVerifyCount,
   pendingPeCount,
+  pendingMonitoringCount = 0,
   mobileOpen,
   onCloseMobile,
   puskesmasList,
   dinkesSettings = DEFAULT_DINKES_PAGE_SETTINGS,
   puskesmasSettings = DEFAULT_PUSKESMAS_PAGE_SETTINGS,
+  rsSettings = DEFAULT_RS_PAGE_SETTINGS,
 }: SidebarProps) {
   const isDinkes = currentUser.role === 'dinkes';
+  const unitSettings =
+    currentUser.role === 'rumah_sakit' ? rsSettings : puskesmasSettings;
   const isSettingsRoute =
     activeTab === 'settings_system' ||
     activeTab === 'cms_program' ||
@@ -153,7 +165,7 @@ export function Sidebar({
       id: 'dashboard',
       label: isDinkes
         ? dinkesSettings.navDashboard
-        : puskesmasSettings.navDashboard,
+        : unitSettings.navDashboard,
       icon: LayoutDashboard,
     },
     ...(isDinkes
@@ -168,24 +180,32 @@ export function Sidebar({
       : []),
     {
       id: 'cases',
-      label: isDinkes ? dinkesSettings.navCases : puskesmasSettings.navCases,
+      label: isDinkes ? dinkesSettings.navCases : unitSettings.navCases,
       icon: ClipboardList,
       count: isDinkes ? pendingVerifyCount : undefined,
     },
     {
+      id: 'monitoring',
+      label:
+        (isDinkes ? dinkesSettings.navMonitoring : unitSettings.navMonitoring) ||
+        'Monitoring Kasus',
+      icon: Bell,
+      count: pendingMonitoringCount > 0 ? pendingMonitoringCount : undefined,
+    },
+    {
       id: 'recap',
-      label: isDinkes ? dinkesSettings.navRecap : puskesmasSettings.navRecap,
+      label: isDinkes ? dinkesSettings.navRecap : unitSettings.navRecap,
       icon: MapPin,
     },
     {
       id: 'vector',
-      label: isDinkes ? dinkesSettings.navVector : puskesmasSettings.navVector,
+      label: isDinkes ? dinkesSettings.navVector : unitSettings.navVector,
       icon: Activity,
       count: pendingPeCount > 0 ? pendingPeCount : undefined,
     },
     {
       id: 'export',
-      label: isDinkes ? dinkesSettings.navExport : puskesmasSettings.navExport,
+      label: isDinkes ? dinkesSettings.navExport : unitSettings.navExport,
       icon: FileSpreadsheet,
     },
     ...(isDinkes
@@ -196,11 +216,16 @@ export function Sidebar({
             icon: Hospital,
             count: puskesmasList.length,
           },
+          {
+            id: 'dinkes_profile' as ActiveTab,
+            label: dinkesSettings.navDinkesProfile || 'Profil Dinkes',
+            icon: ShieldCheck,
+          },
         ]
       : []),
     {
       id: 'master',
-      label: isDinkes ? dinkesSettings.navMaster : puskesmasSettings.navProfile,
+      label: isDinkes ? dinkesSettings.navMaster : unitSettings.navProfile,
       icon: Building2,
     },
     ...(isDinkes
@@ -587,7 +612,7 @@ export function Sidebar({
           <span className="font-display text-base font-bold tracking-tight text-white whitespace-nowrap truncate">
             {isDinkes
               ? dinkesSettings.sidebarBrandTitle
-              : puskesmasSettings.sidebarBrandTitle}
+              : unitSettings.sidebarBrandTitle}
           </span>
         </div>
         <button
@@ -610,7 +635,7 @@ export function Sidebar({
       <div className="px-5 py-3.5 border-t border-kemenkes-800/70 text-[11px] font-medium text-kemenkes-100">
         {isDinkes
           ? dinkesSettings.sidebarFooterText
-          : puskesmasSettings.sidebarFooterText}
+          : unitSettings.sidebarFooterText}
       </div>
     </div>
   );

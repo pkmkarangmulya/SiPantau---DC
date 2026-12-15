@@ -2,12 +2,15 @@ import { useMemo, useState } from 'react';
 import {
   Building2,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   MapPin,
   Pencil,
   Plus,
   RotateCcw,
   Search,
   Shield,
+  Stethoscope,
   Trash2,
   UserPlus,
   Users,
@@ -87,6 +90,8 @@ interface MasterDataViewProps {
 }
 
 type WilayahTab = 'garut_doc' | 'kabupaten' | 'kecamatan' | 'kelurahan';
+
+const ACCOUNT_ROWS_PER_PAGE = 25;
 
 export function MasterDataView({
   activeSubMenu,
@@ -170,6 +175,12 @@ export function MasterDataView({
   const [confirmDeleteKelId, setConfirmDeleteKelId] = useState<string | null>(null);
 
   // Data Akun state
+  const [activeAccountPage, setActiveAccountPage] = useState<UserRole>('dinkes');
+  const [accountPageByRole, setAccountPageByRole] = useState<Record<UserRole, number>>({
+    dinkes: 1,
+    puskesmas: 1,
+    rumah_sakit: 1,
+  });
   const [accSearch, setAccSearch] = useState('');
   const [addAccountModalRole, setAddAccountModalRole] = useState<UserRole | null>(null);
   const [newRole, setNewRole] = useState<UserRole>('puskesmas');
@@ -186,15 +197,35 @@ export function MasterDataView({
     text: string;
   } | null>(null);
 
+  const pkmOnlyList = useMemo(
+    () => puskesmasList.filter((p) => p.facilityType !== 'rs_klinik'),
+    [puskesmasList]
+  );
+  const rsOnlyList = useMemo(
+    () => puskesmasList.filter((p) => p.facilityType === 'rs_klinik'),
+    [puskesmasList]
+  );
+
   const openAddAccountModal = (role: UserRole) => {
     setNewRole(role);
     setAddAccountModalRole(role);
+    setNewPkmId(
+      role === 'rumah_sakit' ? rsOnlyList[0]?.id || '' : pkmOnlyList[0]?.id || ''
+    );
+    setNewPassword(
+      role === 'rumah_sakit'
+        ? 'RumahSakit2026'
+        : role === 'puskesmas'
+          ? 'Puskesmas2026'
+          : 'Dinkes2026'
+    );
     setAccountMsg(null);
   };
 
   // Checkbox selection (separated per role table)
   const [selectedDinkesIds, setSelectedDinkesIds] = useState<Set<string>>(new Set());
   const [selectedPkmIds, setSelectedPkmIds] = useState<Set<string>>(new Set());
+  const [selectedRsIds, setSelectedRsIds] = useState<Set<string>>(new Set());
   const [confirmBulkTarget, setConfirmBulkTarget] = useState<UserRole | null>(null);
   const [confirmDeleteAccId, setConfirmDeleteAccId] = useState<string | null>(null);
 
@@ -302,10 +333,16 @@ export function MasterDataView({
     e.preventDefault();
     setAccountMsg(null);
 
-    if (newRole === 'puskesmas') {
+    if (newRole === 'puskesmas' || newRole === 'rumah_sakit') {
       const pkm = puskesmasList.find((p) => p.id === newPkmId);
       if (!pkm) {
-        setAccountMsg({ type: 'err', text: 'Pilih unit Puskesmas terlebih dahulu.' });
+        setAccountMsg({
+          type: 'err',
+          text:
+            newRole === 'rumah_sakit'
+              ? 'Pilih unit Rumah Sakit terlebih dahulu.'
+              : 'Pilih unit Puskesmas terlebih dahulu.',
+        });
         return;
       }
       const res = onAddAccount({
@@ -313,7 +350,7 @@ export function MasterDataView({
         username: newUsername.trim() || undefined,
         email: newEmail.trim(),
         password: newPassword,
-        role: 'puskesmas',
+        role: newRole,
         unitName: pkm.name,
         puskesmasId: pkm.id,
         kecamatanId: pkm.kecamatanId,
@@ -402,6 +439,7 @@ export function MasterDataView({
     });
     if (res.ok) {
       setEditingAccount(null);
+      setActiveAccountPage(editDraft.role);
       setAccountMsg({
         type: 'ok',
         text: `Akun "${editDraft.name.trim()}" berhasil diperbarui.`,
@@ -425,6 +463,11 @@ export function MasterDataView({
         next.delete(acc.id);
         return next;
       });
+      setSelectedRsIds((prev) => {
+        const next = new Set(prev);
+        next.delete(acc.id);
+        return next;
+      });
       setAccountMsg({
         type: 'ok',
         text: `Akun "${acc.name}" berhasil dihapus.`,
@@ -438,15 +481,28 @@ export function MasterDataView({
   };
 
   const handleBulkDelete = (role: UserRole) => {
-    const ids = Array.from(role === 'dinkes' ? selectedDinkesIds : selectedPkmIds);
+    const sourceSet =
+      role === 'dinkes'
+        ? selectedDinkesIds
+        : role === 'rumah_sakit'
+          ? selectedRsIds
+          : selectedPkmIds;
+    const ids = Array.from(sourceSet);
     const res = onDeleteAccounts(ids);
     setConfirmBulkTarget(null);
     if (res.ok) {
       if (role === 'dinkes') setSelectedDinkesIds(new Set());
+      else if (role === 'rumah_sakit') setSelectedRsIds(new Set());
       else setSelectedPkmIds(new Set());
+      const roleText =
+        role === 'dinkes'
+          ? 'Dinkes'
+          : role === 'rumah_sakit'
+            ? 'Rumah Sakit'
+            : 'Puskesmas';
       setAccountMsg({
         type: 'ok',
-        text: `${res.deletedCount} akun ${role === 'dinkes' ? 'Dinkes' : 'Puskesmas'} berhasil dihapus.`,
+        text: `${res.deletedCount} akun ${roleText} berhasil dihapus.`,
       });
     } else {
       setAccountMsg({
@@ -555,12 +611,27 @@ export function MasterDataView({
     });
   }, [accounts, accSearch]);
 
+  const filteredRsAccounts = useMemo(() => {
+    const aq = accSearch.trim().toLowerCase();
+    return accounts.filter((acc) => {
+      if (acc.role !== 'rumah_sakit') return false;
+      if (!aq) return true;
+      return `${acc.name} ${acc.username || ''} ${acc.email} ${acc.unitName} ${acc.nip}`
+        .toLowerCase()
+        .includes(aq);
+    });
+  }, [accounts, accSearch]);
+
   const totalDinkesCount = useMemo(
     () => accounts.filter((a) => a.role === 'dinkes').length,
     [accounts]
   );
   const totalPuskesmasCount = useMemo(
     () => accounts.filter((a) => a.role === 'puskesmas').length,
+    [accounts]
+  );
+  const totalRsCount = useMemo(
+    () => accounts.filter((a) => a.role === 'rumah_sakit').length,
     [accounts]
   );
 
@@ -577,7 +648,20 @@ export function MasterDataView({
     selectedIds: Set<string>;
     onChangeSelected: (next: Set<string>) => void;
   }) => {
-    const selectableIds = rows
+    const totalRows = rows.length;
+    const totalPages = Math.max(1, Math.ceil(totalRows / ACCOUNT_ROWS_PER_PAGE));
+    const currentPage = Math.min(Math.max(1, accountPageByRole[role] || 1), totalPages);
+    const startIdx = (currentPage - 1) * ACCOUNT_ROWS_PER_PAGE;
+    const pagedRows = rows.slice(startIdx, startIdx + ACCOUNT_ROWS_PER_PAGE);
+
+    const setRolePage = (nextPage: number) => {
+      const clamped = Math.min(Math.max(1, nextPage), totalPages);
+      setConfirmBulkTarget(null);
+      setConfirmDeleteAccId(null);
+      setAccountPageByRole((prev) => ({ ...prev, [role]: clamped }));
+    };
+
+    const selectableIds = pagedRows
       .filter((r) => r.id !== currentAccountId)
       .map((r) => r.id);
     const allSelected =
@@ -611,6 +695,8 @@ export function MasterDataView({
           <div className="flex items-center gap-2.5">
             {role === 'dinkes' ? (
               <Shield className="w-4 h-4 text-kemenkes-700 shrink-0" />
+            ) : role === 'rumah_sakit' ? (
+              <Stethoscope className="w-4 h-4 text-kemenkes-700 shrink-0" />
             ) : (
               <Building2 className="w-4 h-4 text-kemenkes-700 shrink-0" />
             )}
@@ -626,7 +712,14 @@ export function MasterDataView({
               className="px-3.5 py-1.5 text-xs font-semibold bg-kemenkes-700 hover:bg-kemenkes-800 text-white rounded-lg transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs"
             >
               <UserPlus className="w-3.5 h-3.5" />
-              <span>Tambah Akun {role === 'dinkes' ? 'Dinkes' : 'Puskesmas'}</span>
+              <span>
+                Tambah Akun{' '}
+                {role === 'dinkes'
+                  ? 'Dinkes'
+                  : role === 'rumah_sakit'
+                    ? 'Rumah Sakit'
+                    : 'Puskesmas'}
+              </span>
             </button>
 
             {selectedCount > 0 && (
@@ -666,9 +759,9 @@ export function MasterDataView({
           </div>
         </div>
 
-        <div className="overflow-x-auto max-h-[460px] overflow-y-auto">
+        <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
-            <thead className="sticky top-0 z-10 bg-kemenkes-50">
+            <thead className="bg-kemenkes-50">
               <tr className="border-b border-kemenkes-900/10 text-xs font-semibold text-kemenkes-900">
                 <th className="py-2.5 pl-4 pr-2 w-10">
                   <input
@@ -690,14 +783,14 @@ export function MasterDataView({
               </tr>
             </thead>
             <tbody className="divide-y divide-kemenkes-900/8 text-xs sm:text-sm">
-              {rows.length === 0 ? (
+              {pagedRows.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="py-8 text-center text-xs text-slate-500">
                     Tidak ada akun yang cocok.
                   </td>
                 </tr>
               ) : (
-                rows.map((acc, idx) => {
+                pagedRows.map((acc, idx) => {
                   const isSelf = acc.id === currentAccountId;
                   const isChecked = selectedIds.has(acc.id);
                   const isConfirmDelete = confirmDeleteAccId === acc.id;
@@ -725,7 +818,7 @@ export function MasterDataView({
                         />
                       </td>
                       <td className="py-2.5 px-2 text-center font-mono tabular-nums text-xs text-slate-600 font-semibold">
-                        {idx + 1}
+                        {startIdx + idx + 1}
                       </td>
                       <td className="py-2.5 px-3 font-mono text-xs font-bold text-kemenkes-800 whitespace-nowrap">
                         {acc.username || '-'}
@@ -802,6 +895,63 @@ export function MasterDataView({
             </tbody>
           </table>
         </div>
+
+        {totalPages > 1 && (
+          <div className="px-6 py-3.5 border-t border-kemenkes-900/10 bg-kemenkes-50/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="text-xs text-slate-600">
+              Menampilkan{' '}
+              <span className="font-mono tabular-nums font-semibold text-kemenkes-950">
+                {startIdx + 1}–{Math.min(startIdx + ACCOUNT_ROWS_PER_PAGE, totalRows)}
+              </span>{' '}
+              dari{' '}
+              <span className="font-mono tabular-nums font-semibold text-kemenkes-950">
+                {totalRows}
+              </span>{' '}
+              akun (maks. {ACCOUNT_ROWS_PER_PAGE} baris/halaman)
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                disabled={currentPage <= 1}
+                onClick={() => setRolePage(currentPage - 1)}
+                className="px-2.5 py-1.5 text-xs font-medium bg-white border border-kemenkes-200 text-kemenkes-900 hover:bg-kemenkes-50 rounded-lg transition-colors inline-flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+                <span>Sebelumnya</span>
+              </button>
+
+              {Array.from({ length: totalPages }, (_, i) => i + 1).map((pageNum) => {
+                const isActivePage = pageNum === currentPage;
+                return (
+                  <button
+                    key={pageNum}
+                    type="button"
+                    onClick={() => setRolePage(pageNum)}
+                    aria-current={isActivePage ? 'page' : undefined}
+                    className={`min-w-8 h-8 px-2 text-xs font-mono tabular-nums font-semibold rounded-lg transition-colors border ${
+                      isActivePage
+                        ? 'bg-kemenkes-700 text-white border-kemenkes-800 shadow-xs'
+                        : 'bg-white border-kemenkes-200 text-kemenkes-900 hover:bg-kemenkes-50'
+                    }`}
+                  >
+                    {pageNum}
+                  </button>
+                );
+              })}
+
+              <button
+                type="button"
+                disabled={currentPage >= totalPages}
+                onClick={() => setRolePage(currentPage + 1)}
+                className="px-2.5 py-1.5 text-xs font-medium bg-white border border-kemenkes-200 text-kemenkes-900 hover:bg-kemenkes-50 rounded-lg transition-colors inline-flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <span>Berikutnya</span>
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     );
   };
@@ -811,7 +961,11 @@ export function MasterDataView({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl font-bold text-kemenkes-950 tracking-tight">
-            {activeSubMenu === 'wilayah' ? 'Master Wilayah' : 'Data Akun'}
+            {activeSubMenu === 'wilayah'
+              ? 'Master Wilayah'
+              : activeSubMenu === 'akun'
+                ? 'Data Akun'
+                : 'Profil Dinkes'}
           </h1>
         </div>
 
@@ -841,6 +995,18 @@ export function MasterDataView({
               >
                 <Users className="w-3.5 h-3.5" />
                 <span>Data Akun</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeSubMenu('profil_dinkes')}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap ${
+                  activeSubMenu === 'profil_dinkes'
+                    ? 'bg-white text-kemenkes-950 shadow-xs'
+                    : 'text-slate-600 hover:text-kemenkes-900'
+                }`}
+              >
+                <Shield className="w-3.5 h-3.5" />
+                <span>Profil Dinkes</span>
               </button>
             </div>
           )}
@@ -2044,34 +2210,102 @@ export function MasterDataView({
       )}
 
       {/* =================================================================== */}
-      {/* SUB-MENU 2: DATA AKUN (DIPISAH DINKES & PUSKESMAS)                  */}
+      {/* SUB-MENU 2: DATA AKUN (NAVIGASI PAGE SIDE PER KATEGORI AKUN)        */}
       {/* =================================================================== */}
       {activeSubMenu === 'akun' && (
         <div className="space-y-6">
-          {/* Ringkasan & Toolbar Pencarian */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="glass-panel rounded-2xl p-4 flex items-center justify-between">
-              <div>
-                <div className="text-xs font-semibold text-slate-600">Akun Dinkes</div>
-                <div className="mt-1 font-mono tabular-nums text-2xl font-bold text-kemenkes-950">
-                  {totalDinkesCount}
-                </div>
-              </div>
-              <Shield className="w-6 h-6 text-kemenkes-700" />
+          {/* Horizontal Page-Side Navigation Bar */}
+          <nav
+            aria-label="Navigasi Halaman Data Akun"
+            className="glass-panel rounded-2xl p-2 relative z-30"
+          >
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+              {(
+                [
+                  {
+                    role: 'dinkes' as UserRole,
+                    title: 'Akun Dinkes',
+                    subtitle: 'Administrator Dinas Kesehatan',
+                    totalCount: totalDinkesCount,
+                    filteredCount: filteredDinkesAccounts.length,
+                    Icon: Shield,
+                  },
+                  {
+                    role: 'puskesmas' as UserRole,
+                    title: 'Akun Puskesmas',
+                    subtitle: 'Operator Unit Puskesmas',
+                    totalCount: totalPuskesmasCount,
+                    filteredCount: filteredPuskesmasAccounts.length,
+                    Icon: Building2,
+                  },
+                  {
+                    role: 'rumah_sakit' as UserRole,
+                    title: 'Akun Rumah Sakit',
+                    subtitle: 'Operator Unit Rumah Sakit',
+                    totalCount: totalRsCount,
+                    filteredCount: filteredRsAccounts.length,
+                    Icon: Stethoscope,
+                  },
+                ] as const
+              ).map(({ role, title, subtitle, totalCount, filteredCount, Icon }) => {
+                const isActive = activeAccountPage === role;
+                const hasFilter = accSearch.trim().length > 0;
+                return (
+                  <button
+                    key={role}
+                    type="button"
+                    onClick={() => {
+                      setActiveAccountPage(role);
+                      setConfirmBulkTarget(null);
+                      setConfirmDeleteAccId(null);
+                    }}
+                    className={`flex items-center gap-3 px-4 py-3 rounded-xl text-left transition-all border ${
+                      isActive
+                        ? 'bg-kemenkes-700 text-white border-kemenkes-800 shadow-sm'
+                        : 'bg-white/70 hover:bg-kemenkes-50/90 text-kemenkes-950 border-kemenkes-900/10'
+                    }`}
+                  >
+                    <div
+                      className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                        isActive
+                          ? 'bg-white/15 text-white border border-white/25'
+                          : 'bg-kemenkes-50 text-kemenkes-700 border border-kemenkes-200'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <div
+                          className={`font-display text-sm font-bold leading-snug truncate ${
+                            isActive ? 'text-white' : 'text-kemenkes-950'
+                          }`}
+                        >
+                          {title}
+                        </div>
+                        <span
+                          className={`text-[11px] font-mono tabular-nums font-bold px-2 py-0.5 rounded-md shrink-0 ${
+                            isActive
+                              ? 'bg-white/20 text-white'
+                              : 'bg-kemenkes-50 text-kemenkes-800 border border-kemenkes-200/70'
+                          }`}
+                        >
+                          {hasFilter ? `${filteredCount}/${totalCount}` : totalCount}
+                        </span>
+                      </div>
+                      <div
+                        className={`text-[11px] truncate mt-0.5 ${
+                          isActive ? 'text-kemenkes-100' : 'text-slate-500'
+                        }`}
+                      >
+                        {subtitle}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
-
-            <div className="glass-panel rounded-2xl p-4 flex items-center justify-between">
-              <div>
-                <div className="text-xs font-semibold text-slate-600">
-                  Akun Puskesmas
-                </div>
-                <div className="mt-1 font-mono tabular-nums text-2xl font-bold text-kemenkes-950">
-                  {totalPuskesmasCount}
-                </div>
-              </div>
-              <Building2 className="w-6 h-6 text-kemenkes-700" />
-            </div>
-          </div>
+          </nav>
 
           {/* Search Bar & Feedback Banner */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -2080,7 +2314,10 @@ export function MasterDataView({
               <input
                 type="text"
                 value={accSearch}
-                onChange={(e) => setAccSearch(e.target.value)}
+                onChange={(e) => {
+                  setAccSearch(e.target.value);
+                  setAccountPageByRole({ dinkes: 1, puskesmas: 1, rumah_sakit: 1 });
+                }}
                 placeholder="Cari username, nama petugas, email, unit..."
                 className="w-full pl-8 pr-3 py-2 text-xs bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-kemenkes-600 shadow-xs"
               />
@@ -2106,23 +2343,33 @@ export function MasterDataView({
             )}
           </div>
 
-          {/* Tabel 1: Akun Dinkes */}
-          {renderAccountTable({
-            role: 'dinkes',
-            title: 'Daftar Akun Dinkes',
-            rows: filteredDinkesAccounts,
-            selectedIds: selectedDinkesIds,
-            onChangeSelected: setSelectedDinkesIds,
-          })}
+          {/* Active Page Side Account Table */}
+          {activeAccountPage === 'dinkes' &&
+            renderAccountTable({
+              role: 'dinkes',
+              title: 'Daftar Akun Dinkes',
+              rows: filteredDinkesAccounts,
+              selectedIds: selectedDinkesIds,
+              onChangeSelected: setSelectedDinkesIds,
+            })}
 
-          {/* Tabel 2: Akun Puskesmas */}
-          {renderAccountTable({
-            role: 'puskesmas',
-            title: 'Daftar Akun Puskesmas',
-            rows: filteredPuskesmasAccounts,
-            selectedIds: selectedPkmIds,
-            onChangeSelected: setSelectedPkmIds,
-          })}
+          {activeAccountPage === 'puskesmas' &&
+            renderAccountTable({
+              role: 'puskesmas',
+              title: 'Daftar Akun Puskesmas',
+              rows: filteredPuskesmasAccounts,
+              selectedIds: selectedPkmIds,
+              onChangeSelected: setSelectedPkmIds,
+            })}
+
+          {activeAccountPage === 'rumah_sakit' &&
+            renderAccountTable({
+              role: 'rumah_sakit',
+              title: 'Daftar Akun Rumah Sakit',
+              rows: filteredRsAccounts,
+              selectedIds: selectedRsIds,
+              onChangeSelected: setSelectedRsIds,
+            })}
         </div>
       )}
 
@@ -2138,7 +2385,12 @@ export function MasterDataView({
           >
             <div className="flex items-center justify-between gap-3 border-b border-kemenkes-900/10 pb-3">
               <h3 className="font-display text-base font-bold text-kemenkes-950">
-                Tambah Akun {addAccountModalRole === 'dinkes' ? 'Dinkes' : 'Puskesmas'}
+                Tambah Akun{' '}
+                {addAccountModalRole === 'dinkes'
+                  ? 'Dinkes'
+                  : addAccountModalRole === 'rumah_sakit'
+                    ? 'Rumah Sakit'
+                    : 'Puskesmas'}
               </h3>
               <button
                 type="button"
@@ -2158,26 +2410,37 @@ export function MasterDataView({
                 <input
                   type="text"
                   disabled
-                  value={addAccountModalRole === 'dinkes' ? 'Akun Dinkes (Terkunci)' : 'Akun Puskesmas (Terkunci)'}
+                  value={
+                    addAccountModalRole === 'dinkes'
+                      ? 'Akun Dinkes (Terkunci)'
+                      : addAccountModalRole === 'rumah_sakit'
+                        ? 'Akun Rumah Sakit (Terkunci)'
+                        : 'Akun Puskesmas (Terkunci)'
+                  }
                   className="w-full px-3 py-2 text-sm bg-slate-100 border border-slate-300 rounded-xl text-slate-700 font-medium cursor-not-allowed"
                 />
               </div>
 
-              {addAccountModalRole === 'puskesmas' ? (
+              {addAccountModalRole === 'puskesmas' ||
+              addAccountModalRole === 'rumah_sakit' ? (
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Unit Puskesmas Kabupaten Garut
+                    {addAccountModalRole === 'rumah_sakit'
+                      ? 'Unit Rumah Sakit Kabupaten Garut'
+                      : 'Unit Puskesmas Kabupaten Garut'}
                   </label>
                   <select
                     value={newPkmId}
                     onChange={(e) => setNewPkmId(e.target.value)}
                     className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-kemenkes-600"
                   >
-                    {puskesmasList.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        [{p.kodeKemenkes || p.code}] {p.name}
-                      </option>
-                    ))}
+                    {(addAccountModalRole === 'rumah_sakit' ? rsOnlyList : pkmOnlyList).map(
+                      (p) => (
+                        <option key={p.id} value={p.id}>
+                          [{p.kodeKemenkes || p.code}] {p.name}
+                        </option>
+                      )
+                    )}
                   </select>
                 </div>
               ) : (
@@ -2329,16 +2592,28 @@ export function MasterDataView({
                   </label>
                   <select
                     value={editDraft.role}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      const nextRole = e.target.value as UserRole;
                       setEditDraft((d) => ({
                         ...d,
-                        role: e.target.value as UserRole,
-                      }))
-                    }
+                        role: nextRole,
+                        puskesmasId:
+                          nextRole === 'rumah_sakit'
+                            ? rsOnlyList.some((r) => r.id === d.puskesmasId)
+                              ? d.puskesmasId
+                              : rsOnlyList[0]?.id || ''
+                            : nextRole === 'puskesmas'
+                              ? pkmOnlyList.some((p) => p.id === d.puskesmasId)
+                                ? d.puskesmasId
+                                : pkmOnlyList[0]?.id || ''
+                              : d.puskesmasId,
+                      }));
+                    }}
                     className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-kemenkes-600"
                   >
                     <option value="dinkes">Akun Dinkes</option>
                     <option value="puskesmas">Akun Puskesmas</option>
+                    <option value="rumah_sakit">Akun Rumah Sakit</option>
                   </select>
                 </div>
 
@@ -2357,10 +2632,12 @@ export function MasterDataView({
                 </div>
               </div>
 
-              {editDraft.role === 'puskesmas' ? (
+              {editDraft.role === 'puskesmas' || editDraft.role === 'rumah_sakit' ? (
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Unit Puskesmas
+                    {editDraft.role === 'rumah_sakit'
+                      ? 'Unit Rumah Sakit'
+                      : 'Unit Puskesmas'}
                   </label>
                   <select
                     value={editDraft.puskesmasId}
@@ -2369,11 +2646,13 @@ export function MasterDataView({
                     }
                     className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-kemenkes-600"
                   >
-                    {puskesmasList.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        [{p.kodeKemenkes || p.code}] {p.name}
-                      </option>
-                    ))}
+                    {(editDraft.role === 'rumah_sakit' ? rsOnlyList : pkmOnlyList).map(
+                      (p) => (
+                        <option key={p.id} value={p.id}>
+                          [{p.kodeKemenkes || p.code}] {p.name}
+                        </option>
+                      )
+                    )}
                   </select>
                 </div>
               ) : (

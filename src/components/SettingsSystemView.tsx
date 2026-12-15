@@ -35,6 +35,7 @@ import {
   MediaContentItem,
   Puskesmas,
   PuskesmasPageSettings,
+  RsPageSettings,
   SettingsSubMenu,
   SystemSettings,
   ThemePresetId,
@@ -52,6 +53,7 @@ import {
   DEFAULT_LOGIN_FORM_SETTINGS,
   DEFAULT_PARTNER_LOGO_STYLE,
   DEFAULT_PUSKESMAS_PAGE_SETTINGS,
+  DEFAULT_RS_PAGE_SETTINGS,
   DEFAULT_TOP_HEADER_SETTINGS,
   DEFAULT_TYPOGRAPHY_SETTINGS,
   EPUS_TYPOGRAPHY_PRESET_CONFIG,
@@ -63,6 +65,7 @@ import {
 import { DinkesPageSettingsPanel } from './DinkesPageSettingsPanel';
 import { MediaGalleryView } from './MediaGalleryView';
 import { PuskesmasPageSettingsPanel } from './PuskesmasPageSettingsPanel';
+import { RsPageSettingsPanel } from './RsPageSettingsPanel';
 
 export type { SettingsSubMenu } from '../types/dbd';
 export type HomeSettingSection =
@@ -93,6 +96,8 @@ interface SettingsSystemViewProps {
   onResetDinkesPageSettings: () => void;
   onUpdatePuskesmasPageSettings: (patch: Partial<PuskesmasPageSettings>) => void;
   onResetPuskesmasPageSettings: () => void;
+  onUpdateRsPageSettings: (patch: Partial<RsPageSettings>) => void;
+  onResetRsPageSettings: () => void;
   onReplacePortalLogos: (nextLogos: Record<string, string>) => void;
   onAddMediaItem: (item: Omit<MediaContentItem, 'id'>) => void;
   onUpdateMediaImage: (id: string, imageUrl: string) => void;
@@ -120,6 +125,8 @@ export function SettingsSystemView({
   onResetDinkesPageSettings,
   onUpdatePuskesmasPageSettings,
   onResetPuskesmasPageSettings,
+  onUpdateRsPageSettings,
+  onResetRsPageSettings,
   onReplacePortalLogos,
   onAddMediaItem,
   onUpdateMediaImage,
@@ -147,24 +154,40 @@ export function SettingsSystemView({
   const [draftLogin, setDraftLogin] = useState<LoginFormSettings>(
     systemSettings.loginFormSettings
   );
+  const pkmOnlyList = useMemo(
+    () => puskesmasList.filter((p) => p.facilityType !== 'rs_klinik'),
+    [puskesmasList]
+  );
+  const rsOnlyList = useMemo(
+    () => puskesmasList.filter((p) => p.facilityType === 'rs_klinik'),
+    [puskesmasList]
+  );
+
   const [draftDinkesPage, setDraftDinkesPage] = useState<DinkesPageSettings>(
     systemSettings.dinkesPageSettings
   );
   const [draftPuskesmasPage, setDraftPuskesmasPage] =
     useState<PuskesmasPageSettings>(systemSettings.puskesmasPageSettings);
+  const [draftRsPage, setDraftRsPage] = useState<RsPageSettings>(
+    systemSettings.rsPageSettings
+  );
   const [draftLogos, setDraftLogos] =
     useState<Record<string, string>>(portalLogos);
 
-  const [logoMenuTab, setLogoMenuTab] = useState<'dinkes' | 'puskesmas'>(
+  const [logoMenuTab, setLogoMenuTab] = useState<'dinkes' | 'puskesmas' | 'rs'>(
     'dinkes'
   );
   const [previewHeaderRole, setPreviewHeaderRole] = useState<
-    'dinkes' | 'puskesmas'
+    'dinkes' | 'puskesmas' | 'rs'
   >('dinkes');
   const [selectedPkmId, setSelectedPkmId] = useState<string>(
-    puskesmasList[0]?.id || ''
+    pkmOnlyList[0]?.id || ''
+  );
+  const [selectedRsId, setSelectedRsId] = useState<string>(
+    rsOnlyList[0]?.id || ''
   );
   const [applyAllPuskesmas, setApplyAllPuskesmas] = useState(true);
+  const [applyAllRs, setApplyAllRs] = useState(true);
   const [processingLogo, setProcessingLogo] = useState(false);
   const [processingPartnerId, setProcessingPartnerId] = useState<string | null>(null);
   const [processingBrandLogo, setProcessingBrandLogo] = useState(false);
@@ -173,6 +196,7 @@ export function SettingsSystemView({
 
   const dinkesFileRef = useRef<HTMLInputElement | null>(null);
   const puskesmasFileRef = useRef<HTMLInputElement | null>(null);
+  const rsFileRef = useRef<HTMLInputElement | null>(null);
   const partnerFileRef = useRef<HTMLInputElement | null>(null);
   const brandLogoFileRef = useRef<HTMLInputElement | null>(null);
   const partnerUploadTargetIdRef = useRef<string | null>(null);
@@ -216,6 +240,10 @@ export function SettingsSystemView({
   }, [systemSettings.puskesmasPageSettings]);
 
   useEffect(() => {
+    setDraftRsPage(systemSettings.rsPageSettings);
+  }, [systemSettings.rsPageSettings]);
+
+  useEffect(() => {
     setDraftLogos(portalLogos);
   }, [portalLogos]);
 
@@ -243,14 +271,22 @@ export function SettingsSystemView({
     JSON.stringify(draftLogos) !== JSON.stringify(portalLogos);
 
   const activePkm = useMemo(
-    () => puskesmasList.find((p) => p.id === selectedPkmId) ?? puskesmasList[0],
-    [puskesmasList, selectedPkmId]
+    () => pkmOnlyList.find((p) => p.id === selectedPkmId) ?? pkmOnlyList[0],
+    [pkmOnlyList, selectedPkmId]
+  );
+
+  const activeRs = useMemo(
+    () => rsOnlyList.find((p) => p.id === selectedRsId) ?? rsOnlyList[0],
+    [rsOnlyList, selectedRsId]
   );
 
   const dinkesLogo = draftLogos['dinkes'];
   const activePkmLogo = activePkm
     ? draftLogos[activePkm.id] || draftLogos['puskesmas-default']
     : draftLogos['puskesmas-default'];
+  const activeRsLogo = activeRs
+    ? draftLogos[activeRs.id] || draftLogos['rs-default']
+    : draftLogos['rs-default'];
 
   const previewThemeObj =
     THEME_PRESETS.find((t) => t.id === draftThemeId) ?? THEME_PRESETS[0];
@@ -259,20 +295,44 @@ export function SettingsSystemView({
     TYPOGRAPHY_PRESETS[0];
   const headerContrast = getHeaderContrastTheme(draftHeader.bgColor);
 
+  const rsIdSet = useMemo(() => new Set(rsOnlyList.map((r) => r.id)), [rsOnlyList]);
+  const pkmIdSet = useMemo(() => new Set(pkmOnlyList.map((p) => p.id)), [pkmOnlyList]);
+
   const clearPuskesmasIndividualKeys = (
     logos: Record<string, string>
   ): Record<string, string> => {
     const cleaned: Record<string, string> = {};
-    if (logos['dinkes']) cleaned['dinkes'] = logos['dinkes'];
-    if (logos['puskesmas-default']) {
-      cleaned['puskesmas-default'] = logos['puskesmas-default'];
+    for (const [k, v] of Object.entries(logos)) {
+      if (k === 'dinkes' || k === 'rs-default' || k === 'puskesmas-default') {
+        cleaned[k] = v;
+        continue;
+      }
+      if (rsIdSet.has(k) || k.startsWith('rs-')) {
+        cleaned[k] = v;
+      }
+    }
+    return cleaned;
+  };
+
+  const clearRsIndividualKeys = (
+    logos: Record<string, string>
+  ): Record<string, string> => {
+    const cleaned: Record<string, string> = {};
+    for (const [k, v] of Object.entries(logos)) {
+      if (k === 'dinkes' || k === 'puskesmas-default' || k === 'rs-default') {
+        cleaned[k] = v;
+        continue;
+      }
+      if (pkmIdSet.has(k) || (!rsIdSet.has(k) && !k.startsWith('rs-'))) {
+        cleaned[k] = v;
+      }
     }
     return cleaned;
   };
 
   const handleUploadScopedLogo = async (
     file: File,
-    scope: 'dinkes' | 'puskesmas'
+    scope: 'dinkes' | 'puskesmas' | 'rs'
   ) => {
     if (!file.type.startsWith('image/')) return;
     setProcessingLogo(true);
@@ -285,15 +345,26 @@ export function SettingsSystemView({
       if (scope === 'dinkes') {
         setDraftLogos((prev) => ({ ...prev, dinkes: processed }));
         setPreviewHeaderRole('dinkes');
-      } else if (applyAllPuskesmas) {
-        setDraftLogos((prev) => ({
-          ...clearPuskesmasIndividualKeys(prev),
-          'puskesmas-default': processed,
-        }));
+      } else if (scope === 'puskesmas') {
+        if (applyAllPuskesmas) {
+          setDraftLogos((prev) => ({
+            ...clearPuskesmasIndividualKeys(prev),
+            'puskesmas-default': processed,
+          }));
+        } else if (activePkm) {
+          setDraftLogos((prev) => ({ ...prev, [activePkm.id]: processed }));
+        }
         setPreviewHeaderRole('puskesmas');
-      } else if (activePkm) {
-        setDraftLogos((prev) => ({ ...prev, [activePkm.id]: processed }));
-        setPreviewHeaderRole('puskesmas');
+      } else {
+        if (applyAllRs) {
+          setDraftLogos((prev) => ({
+            ...clearRsIndividualKeys(prev),
+            'rs-default': processed,
+          }));
+        } else if (activeRs) {
+          setDraftLogos((prev) => ({ ...prev, [activeRs.id]: processed }));
+        }
+        setPreviewHeaderRole('rs');
       }
     } finally {
       setProcessingLogo(false);
@@ -310,8 +381,18 @@ export function SettingsSystemView({
     setPreviewHeaderRole('puskesmas');
   };
 
+  const handleApplyCurrentRsLogoToAll = () => {
+    if (!activeRsLogo) return;
+    setDraftLogos((prev) => ({
+      ...clearRsIndividualKeys(prev),
+      'rs-default': activeRsLogo,
+    }));
+    setApplyAllRs(true);
+    setPreviewHeaderRole('rs');
+  };
+
   const handleReprocessBgRemoval = async (
-    scopeKey: 'dinkes' | 'puskesmas',
+    scopeKey: 'dinkes' | 'puskesmas' | 'rs',
     currentUrl?: string
   ) => {
     if (!currentUrl) return;
@@ -328,6 +409,13 @@ export function SettingsSystemView({
         }));
       } else if (scopeKey === 'puskesmas' && activePkm) {
         setDraftLogos((prev) => ({ ...prev, [activePkm.id]: stripped }));
+      } else if (scopeKey === 'rs' && applyAllRs) {
+        setDraftLogos((prev) => ({
+          ...clearRsIndividualKeys(prev),
+          'rs-default': stripped,
+        }));
+      } else if (scopeKey === 'rs' && activeRs) {
+        setDraftLogos((prev) => ({ ...prev, [activeRs.id]: stripped }));
       } else {
         setDraftLogos((prev) => ({ ...prev, dinkes: stripped }));
       }
@@ -336,18 +424,30 @@ export function SettingsSystemView({
     }
   };
 
-  const handleRemoveScopedLogo = (scope: 'dinkes' | 'puskesmas') => {
+  const handleRemoveScopedLogo = (scope: 'dinkes' | 'puskesmas' | 'rs') => {
     setDraftLogos((prev) => {
       if (scope === 'dinkes') {
         const next = { ...prev };
         delete next['dinkes'];
         return next;
       }
-      if (applyAllPuskesmas) {
-        return prev['dinkes'] ? { dinkes: prev['dinkes'] } : {};
+      if (scope === 'puskesmas') {
+        if (applyAllPuskesmas) {
+          const next = clearPuskesmasIndividualKeys(prev);
+          delete next['puskesmas-default'];
+          return next;
+        }
+        const next = { ...prev };
+        if (activePkm) delete next[activePkm.id];
+        return next;
+      }
+      if (applyAllRs) {
+        const next = clearRsIndividualKeys(prev);
+        delete next['rs-default'];
+        return next;
       }
       const next = { ...prev };
-      if (activePkm) delete next[activePkm.id];
+      if (activeRs) delete next[activeRs.id];
       return next;
     });
   };
@@ -476,11 +576,17 @@ export function SettingsSystemView({
   ];
 
   const previewLogoUrl =
-    previewHeaderRole === 'dinkes' ? dinkesLogo : activePkmLogo;
+    previewHeaderRole === 'dinkes'
+      ? dinkesLogo
+      : previewHeaderRole === 'rs'
+        ? activeRsLogo
+        : activePkmLogo;
   const previewProfileTitle =
     previewHeaderRole === 'dinkes'
       ? 'DINKES KAB. GARUT'
-      : (activePkm?.name || 'PUSKESMAS GARUT').toUpperCase();
+      : previewHeaderRole === 'rs'
+        ? (activeRs?.name || 'RSUD DR. SLAMET GARUT').toUpperCase()
+        : (activePkm?.name || 'PUSKESMAS GARUT').toUpperCase();
 
   return (
     <div key={activeSubMenu} className="space-y-5 ajax-view-enter">
@@ -2627,7 +2733,7 @@ export function SettingsSystemView({
                 <span>Live Preview Top Header Bar</span>
               </span>
 
-              <div className="flex items-center gap-1.5 p-1 rounded-xl bg-slate-100 border border-slate-200">
+              <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-xl bg-slate-100 border border-slate-200">
                 <button
                   type="button"
                   onClick={() => setPreviewHeaderRole('dinkes')}
@@ -2649,6 +2755,17 @@ export function SettingsSystemView({
                   }`}
                 >
                   Portal Puskesmas
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewHeaderRole('rs')}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
+                    previewHeaderRole === 'rs'
+                      ? 'bg-kemenkes-700 text-white'
+                      : 'text-slate-700 hover:bg-white'
+                  }`}
+                >
+                  Portal Rumah Sakit
                 </button>
               </div>
             </div>
@@ -2728,7 +2845,9 @@ export function SettingsSystemView({
                     >
                       {previewHeaderRole === 'dinkes'
                         ? 'Dinas Kesehatan · Admin'
-                        : `Unit Puskesmas · ${activePkm?.kodeKemenkes || ''}`}
+                        : previewHeaderRole === 'rs'
+                          ? `Unit Rumah Sakit · ${activeRs?.kodeKemenkes || activeRs?.code || ''}`
+                          : `Unit Puskesmas · ${activePkm?.kodeKemenkes || ''}`}
                     </div>
                   </div>
                   <span
@@ -2837,22 +2956,22 @@ export function SettingsSystemView({
                 </label>
               </div>
 
-              {/* 2 Distinct Menus: Logo Halaman Dinkes vs Logo Halaman Puskesmas */}
-              <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-slate-100 border border-slate-200">
+              {/* 3 Distinct Menus: Logo Dinkes vs Logo Puskesmas vs Logo Rumah Sakit */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-1 rounded-xl bg-slate-100 border border-slate-200">
                 <button
                   type="button"
                   onClick={() => {
                     setLogoMenuTab('dinkes');
                     setPreviewHeaderRole('dinkes');
                   }}
-                  className={`py-2 px-3 rounded-lg text-xs font-bold transition-colors flex items-center justify-center gap-2 ${
+                  className={`py-2 px-2.5 rounded-lg text-xs font-bold transition-colors flex items-center justify-center gap-1.5 ${
                     logoMenuTab === 'dinkes'
                       ? 'bg-kemenkes-700 text-white shadow-xs'
                       : 'text-slate-700 hover:bg-white'
                   }`}
                 >
-                  <Building2 className="w-3.5 h-3.5" />
-                  <span>Logo Halaman Dinkes</span>
+                  <Building2 className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">Logo Halaman Dinkes</span>
                 </button>
                 <button
                   type="button"
@@ -2860,14 +2979,29 @@ export function SettingsSystemView({
                     setLogoMenuTab('puskesmas');
                     setPreviewHeaderRole('puskesmas');
                   }}
-                  className={`py-2 px-3 rounded-lg text-xs font-bold transition-colors flex items-center justify-center gap-2 ${
+                  className={`py-2 px-2.5 rounded-lg text-xs font-bold transition-colors flex items-center justify-center gap-1.5 ${
                     logoMenuTab === 'puskesmas'
                       ? 'bg-kemenkes-700 text-white shadow-xs'
                       : 'text-slate-700 hover:bg-white'
                   }`}
                 >
-                  <Hospital className="w-3.5 h-3.5" />
-                  <span>Logo Halaman Puskesmas</span>
+                  <Hospital className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">Logo Halaman Puskesmas</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLogoMenuTab('rs');
+                    setPreviewHeaderRole('rs');
+                  }}
+                  className={`py-2 px-2.5 rounded-lg text-xs font-bold transition-colors flex items-center justify-center gap-1.5 ${
+                    logoMenuTab === 'rs'
+                      ? 'bg-kemenkes-700 text-white shadow-xs'
+                      : 'text-slate-700 hover:bg-white'
+                  }`}
+                >
+                  <Stethoscope className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">Logo Halaman Rumah Sakit</span>
                 </button>
               </div>
 
@@ -2980,7 +3114,7 @@ export function SettingsSystemView({
                         className="w-4 h-4 rounded border-slate-300 accent-kemenkes-700"
                       />
                       <span>
-                        Terapkan ke Semua Puskesmas ({puskesmasList.length}{' '}
+                        Terapkan ke Semua Puskesmas ({pkmOnlyList.length}{' '}
                         Unit)
                       </span>
                     </label>
@@ -2991,7 +3125,7 @@ export function SettingsSystemView({
                         onChange={(e) => setSelectedPkmId(e.target.value)}
                         className="w-full px-3.5 py-2 text-xs bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-kemenkes-600"
                       >
-                        {puskesmasList.map((p) => (
+                        {pkmOnlyList.map((p) => (
                           <option key={p.id} value={p.id}>
                             [{p.kodeKemenkes || p.code}] {p.name}
                           </option>
@@ -3027,7 +3161,7 @@ export function SettingsSystemView({
                     <div className="space-y-2.5 min-w-0">
                       <div className="text-sm font-bold text-kemenkes-950 truncate">
                         {applyAllPuskesmas
-                          ? `Semua Puskesmas Kab. Garut (${puskesmasList.length})`
+                          ? `Semua Puskesmas Kab. Garut (${pkmOnlyList.length})`
                           : activePkm?.name || 'Puskesmas'}
                       </div>
                       <div className="flex flex-wrap gap-2">
@@ -3084,6 +3218,139 @@ export function SettingsSystemView({
                             <button
                               type="button"
                               onClick={() => handleRemoveScopedLogo('puskesmas')}
+                              className="px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold"
+                            >
+                              Hapus
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Menu C: Logo Halaman Rumah Sakit (Massal & Per RS) */}
+              {logoMenuTab === 'rs' && (
+                <div className="p-4 rounded-2xl border border-slate-200 bg-white space-y-4">
+                  <div className="space-y-2.5">
+                    <label className="flex items-center gap-2 text-xs font-bold text-kemenkes-950 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={applyAllRs}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setApplyAllRs(checked);
+                          if (checked && activeRsLogo) {
+                            setDraftLogos((prev) => ({
+                              ...clearRsIndividualKeys(prev),
+                              'rs-default': activeRsLogo,
+                            }));
+                          }
+                        }}
+                        className="w-4 h-4 rounded border-slate-300 accent-kemenkes-700"
+                      />
+                      <span>
+                        Terapkan ke Semua Rumah Sakit ({rsOnlyList.length}{' '}
+                        Unit)
+                      </span>
+                    </label>
+
+                    {!applyAllRs && (
+                      <select
+                        value={activeRs?.id || ''}
+                        onChange={(e) => setSelectedRsId(e.target.value)}
+                        className="w-full px-3.5 py-2 text-xs bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-kemenkes-600"
+                      >
+                        {rsOnlyList.map((r) => (
+                          <option key={r.id} value={r.id}>
+                            [{r.kodeKemenkes || r.code}] {r.name}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-4 pt-2 border-t border-slate-100">
+                    <div
+                      style={
+                        draftHeader.logoWhiteBg
+                          ? { backgroundColor: '#ffffff' }
+                          : {
+                              backgroundImage:
+                                'repeating-conic-gradient(#e2e8f0 0% 25%, #ffffff 0% 50%)',
+                              backgroundSize: '14px 14px',
+                            }
+                      }
+                      className="w-24 h-24 rounded-2xl border border-slate-300 flex items-center justify-center overflow-hidden shrink-0"
+                    >
+                      {activeRsLogo ? (
+                        <img
+                          src={activeRsLogo}
+                          alt="Logo Halaman Rumah Sakit"
+                          className="w-full h-full object-contain p-1.5"
+                        />
+                      ) : (
+                        <ImageIcon className="w-7 h-7 text-slate-400" />
+                      )}
+                    </div>
+
+                    <div className="space-y-2.5 min-w-0">
+                      <div className="text-sm font-bold text-kemenkes-950 truncate">
+                        {applyAllRs
+                          ? `Semua Rumah Sakit Kab. Garut (${rsOnlyList.length})`
+                          : activeRs?.name || 'Rumah Sakit'}
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        <input
+                          ref={rsFileRef}
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) void handleUploadScopedLogo(f, 'rs');
+                            if (rsFileRef.current) rsFileRef.current.value = '';
+                          }}
+                        />
+                        <button
+                          type="button"
+                          disabled={processingLogo}
+                          onClick={() => rsFileRef.current?.click()}
+                          className="px-3.5 py-2 rounded-xl bg-kemenkes-700 hover:bg-kemenkes-800 text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-60"
+                        >
+                          <Upload className="w-3.5 h-3.5" />
+                          <span>
+                            {processingLogo
+                              ? 'Memproses...'
+                              : 'Upload Logo Rumah Sakit'}
+                          </span>
+                        </button>
+                        {activeRsLogo && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={processingLogo}
+                              onClick={() =>
+                                void handleReprocessBgRemoval('rs', activeRsLogo)
+                              }
+                              className="px-3 py-2 rounded-xl border border-kemenkes-300 bg-kemenkes-50 hover:bg-kemenkes-100 text-kemenkes-900 text-xs font-semibold flex items-center gap-1.5"
+                            >
+                              <Eraser className="w-3.5 h-3.5" />
+                              <span>Hapus Background</span>
+                            </button>
+                            {!applyAllRs && (
+                              <button
+                                type="button"
+                                onClick={handleApplyCurrentRsLogoToAll}
+                                className="px-3 py-2 rounded-xl border border-kemenkes-300 bg-white hover:bg-kemenkes-50 text-kemenkes-900 text-xs font-semibold"
+                              >
+                                Terapkan ke Semua
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveScopedLogo('rs')}
                               className="px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold"
                             >
                               Hapus
@@ -3402,17 +3669,23 @@ export function SettingsSystemView({
                     <div className="text-[11px] font-semibold text-kemenkes-900">
                       {draftLogin.portalChoiceLabel}
                     </div>
-                    <div className="grid grid-cols-2 gap-1.5 p-1 bg-white rounded-lg border border-kemenkes-200">
-                      <div className="py-1.5 px-2 text-[11px] font-semibold rounded-md bg-kemenkes-700 text-white flex items-center justify-center gap-1">
-                        <Building2 className="w-3 h-3" />
+                    <div className="grid grid-cols-3 gap-1.5 p-1 bg-white rounded-lg border border-kemenkes-200">
+                      <div className="py-1.5 px-1.5 text-[10px] font-semibold rounded-md bg-kemenkes-700 text-white flex items-center justify-center gap-1">
+                        <Building2 className="w-3 h-3 shrink-0" />
                         <span className="truncate">
                           {draftLogin.portalDinkesLabel}
                         </span>
                       </div>
-                      <div className="py-1.5 px-2 text-[11px] font-semibold rounded-md text-slate-700 flex items-center justify-center gap-1">
-                        <Stethoscope className="w-3 h-3" />
+                      <div className="py-1.5 px-1.5 text-[10px] font-semibold rounded-md text-slate-700 flex items-center justify-center gap-1">
+                        <Stethoscope className="w-3 h-3 shrink-0" />
                         <span className="truncate">
                           {draftLogin.portalPuskesmasLabel}
+                        </span>
+                      </div>
+                      <div className="py-1.5 px-1.5 text-[10px] font-semibold rounded-md text-slate-700 flex items-center justify-center gap-1">
+                        <Hospital className="w-3 h-3 shrink-0" />
+                        <span className="truncate">
+                          {draftLogin.portalRsLabel}
                         </span>
                       </div>
                     </div>
@@ -3622,7 +3895,7 @@ export function SettingsSystemView({
                     />
                   </div>
 
-                  <div className="md:col-span-2">
+                  <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
                       Label Portal Puskesmas
                     </label>
@@ -3633,6 +3906,23 @@ export function SettingsSystemView({
                         setDraftLogin((p) => ({
                           ...p,
                           portalPuskesmasLabel: e.target.value,
+                        }))
+                      }
+                      className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-kemenkes-600"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Label Portal Rumah Sakit
+                    </label>
+                    <input
+                      type="text"
+                      value={draftLogin.portalRsLabel}
+                      onChange={(e) =>
+                        setDraftLogin((p) => ({
+                          ...p,
+                          portalRsLabel: e.target.value,
                         }))
                       }
                       className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-kemenkes-600"
@@ -3808,6 +4098,31 @@ export function SettingsSystemView({
             showSavedFeedback(
               'Pengaturan teks Halaman Puskesmas berhasil disimpan.'
             );
+          }}
+        />
+      )}
+
+      {/* SUB-MENU 8: SETTING HALAMAN RS */}
+      {activeSubMenu === 'rs_page' && (
+        <RsPageSettingsPanel
+          draft={draftRsPage}
+          saved={systemSettings.rsPageSettings}
+          onChangeDraft={setDraftRsPage}
+          onResetToDefault={() => {
+            onResetRsPageSettings();
+            showSavedFeedback('Pengaturan Halaman RS dikembalikan ke standar.');
+          }}
+          onCancel={() => setDraftRsPage(systemSettings.rsPageSettings)}
+          onSave={() => {
+            if (
+              JSON.stringify(draftRsPage) ===
+              JSON.stringify(DEFAULT_RS_PAGE_SETTINGS)
+            ) {
+              onResetRsPageSettings();
+            } else {
+              onUpdateRsPageSettings(draftRsPage);
+            }
+            showSavedFeedback('Pengaturan teks Halaman RS berhasil disimpan.');
           }}
         />
       )}

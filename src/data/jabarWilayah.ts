@@ -725,12 +725,49 @@ const GARUT_67_PUSKESMAS: Puskesmas[] = GARUT_67_PUSKESMAS_SEED.map(
     kategori,
     phone: '-',
     emailUnit: `pkm.${kodeKemenkes}@garutkab.go.id`,
+    facilityType: 'puskesmas',
+  })
+);
+
+type GarutRsSeedTuple = [
+  kodeRs: string,
+  name: string,
+  kecSuffix: string,
+  kategori: string,
+  address: string,
+];
+
+const GARUT_RS_SEED: GarutRsSeedTuple[] = [
+  ['3205013', 'RSUD dr. Slamet Garut', '05', 'Rumah Sakit Umum Daerah', 'Jl. Rumah Sakit No. 12, Kel. Sukakarya, Kec. Tarogong Kidul, Kab. Garut'],
+  ['3205024', 'RSUD Pameungpeuk Garut', '27', 'Rumah Sakit Umum Daerah', 'Jl. Miramareu No. 114, Desa Sirnabakti, Kec. Pameungpeuk, Kab. Garut'],
+  ['3205026', 'RSUD Malangbong Garut', '14', 'Rumah Sakit Umum Daerah', 'Jl. Raya Malangbong–Ciawi KM 2, Desa Sakawayang, Kec. Malangbong, Kab. Garut'],
+  ['3205014', 'RS Tk. IV Guntur Garut', '01', 'Rumah Sakit Umum', 'Jl. Bratayudha No. 101, Kel. Regol, Kec. Garut Kota, Kab. Garut'],
+  ['3205023', 'RS Intan Husada Garut', '04', 'Rumah Sakit Swasta', 'Jl. Mayor Suherman No. 72, Desa Tarogong, Kec. Tarogong Kaler, Kab. Garut'],
+  ['3205021', 'RSU Nurhayati Garut', '04', 'Rumah Sakit Swasta', 'Jl. Jend. Sudirman No. 6, Kel. Suci Kaler / Tarogong, Kab. Garut'],
+  ['3205025', 'RSU Medina Garut', '03', 'Rumah Sakit Swasta', 'Jl. Raya Wanaraja KM 4, Desa Cinunuk, Kec. Wanaraja, Kab. Garut'],
+  ['3205027', 'RSU Annisa Queen Garut', '02', 'Rumah Sakit Swasta', 'Jl. Jend. Sudirman No. 125, Kec. Karangpawitan, Kab. Garut'],
+];
+
+const GARUT_RS_LIST: Puskesmas[] = GARUT_RS_SEED.map(
+  ([kodeRs, name, kecSuffix, kategori, address]) => ({
+    id: `rs-garut-${kodeRs}`,
+    code: kodeRs,
+    kodeKemenkes: kodeRs,
+    name,
+    kabupatenKotaId: 'kab-3205',
+    kecamatanId: `kec-3205${kecSuffix}`,
+    address,
+    kepalaPuskesmas: `Direktur ${name}`,
+    kategori,
+    phone: '-',
+    emailUnit: `rs.${kodeRs}@garutkab.go.id`,
+    facilityType: 'rs_klinik',
   })
 );
 
 function buildExpandedJabarMaster() {
   const kecamatanList: Kecamatan[] = [];
-  const puskesmasList: Puskesmas[] = [...GARUT_67_PUSKESMAS];
+  const puskesmasList: Puskesmas[] = [...GARUT_67_PUSKESMAS, ...GARUT_RS_LIST];
   const kelurahanList: Kelurahan[] = [];
 
   Object.entries(JABAR_EXPANSION_TREE).forEach(([kabCode, districts]) => {

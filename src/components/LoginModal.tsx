@@ -140,7 +140,10 @@ export function LoginModal({
 
   const isAdminIdentifier =
     identifier.trim().toLowerCase() === 'admin' ||
+    identifier.trim().toLowerCase() === 'super_admin' ||
+    identifier.trim().toLowerCase() === 'superadmin' ||
     identifier.trim().toLowerCase() === 'admin@dinkes.garutkab.go.id' ||
+    identifier.trim().toLowerCase() === 'superadmin@dinkes.garutkab.go.id' ||
     identifier.trim().toLowerCase() === 'admin@dinkes.jabarprov.go.id' ||
     identifier.trim().toLowerCase() === 'admin@dinkeskota.go.id';
 

@@ -40,6 +40,21 @@ const GARUT_FACILITY_ACCOUNTS: UserAccount[] = INITIAL_PUSKESMAS.map((pkm) => {
 
 export const INITIAL_ACCOUNTS: UserAccount[] = [
   {
+    id: 'usr-super-admin',
+    username: 'Super_Admin',
+    name: 'Super Administrator',
+    email: 'superadmin@dinkes.garutkab.go.id',
+    password: '@Super_Admin123',
+    role: 'dinkes',
+    canSwitchPortal: true,
+    unitName: 'Dinas Kesehatan Kabupaten Garut (Super Admin Akses Penuh)',
+    puskesmasId: 'pkm-garut-1030644',
+    kecamatanId: 'kec-320501',
+    kabupatenKotaId: 'kab-3205',
+    nip: '198001012005011001',
+    phone: '0811-9999-0001',
+  },
+  {
     id: 'usr-admin-default',
     username: 'Admin',
     name: 'Administrator Program (Admin)',

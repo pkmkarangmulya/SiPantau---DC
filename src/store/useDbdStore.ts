@@ -191,17 +191,29 @@ function loadInitialState(): PersistedState {
             ? [...rawPuskesmas, ...missingRsUnits]
             : rawPuskesmas;
 
-        const missingRsAccounts = isCloudAuth
-          ? []
-          : INITIAL_ACCOUNTS.filter(
-              (seedAcc) =>
-                seedAcc.role === 'rumah_sakit' &&
-                !parsed.accounts!.some((existing) => existing.id === seedAcc.id)
+        const missingDefaultAccounts = INITIAL_ACCOUNTS.filter(
+          (seedAcc) =>
+            !parsed.accounts!.some(
+              (existing) =>
+                existing.id === seedAcc.id ||
+                (seedAcc.username &&
+                  existing.username?.toLowerCase() === seedAcc.username.toLowerCase())
+            )
+        );
+        const mergedAccounts = [
+          ...parsed.accounts.map((acc) => {
+            const seed = INITIAL_ACCOUNTS.find(
+              (s) =>
+                s.id === acc.id ||
+                (acc.username && s.username?.toLowerCase() === acc.username.toLowerCase())
             );
-        const mergedAccounts =
-          missingRsAccounts.length > 0
-            ? [...parsed.accounts, ...missingRsAccounts]
-            : parsed.accounts;
+            return {
+              ...acc,
+              password: acc.password || seed?.password || '',
+            };
+          }),
+          ...missingDefaultAccounts,
+        ];
 
         return {
           cases: parsed.cases,
@@ -254,15 +266,29 @@ function loadInitialState(): PersistedState {
           missingRsUnits.length > 0
             ? [...rawPuskesmas, ...missingRsUnits]
             : rawPuskesmas;
-        const missingRsAccounts = INITIAL_ACCOUNTS.filter(
+        const missingDefaultAccounts = INITIAL_ACCOUNTS.filter(
           (seedAcc) =>
-            seedAcc.role === 'rumah_sakit' &&
-            !parsed.accounts!.some((existing) => existing.id === seedAcc.id)
+            !parsed.accounts!.some(
+              (existing) =>
+                existing.id === seedAcc.id ||
+                (seedAcc.username &&
+                  existing.username?.toLowerCase() === seedAcc.username.toLowerCase())
+            )
         );
-        const mergedAccounts =
-          missingRsAccounts.length > 0
-            ? [...parsed.accounts, ...missingRsAccounts]
-            : parsed.accounts;
+        const mergedAccounts = [
+          ...parsed.accounts.map((acc) => {
+            const seed = INITIAL_ACCOUNTS.find(
+              (s) =>
+                s.id === acc.id ||
+                (acc.username && s.username?.toLowerCase() === acc.username.toLowerCase())
+            );
+            return {
+              ...acc,
+              password: acc.password || seed?.password || '',
+            };
+          }),
+          ...missingDefaultAccounts,
+        ];
 
         return {
           cases: parsed.cases,
@@ -503,6 +529,15 @@ export function useDbdStore() {
           setCloudSynced(true);
           setState((prev) => ({ ...prev, cloudAuthoritative: true }));
         }
+        // Ensure default accounts like usr-super-admin are synced to Firestore
+        const superAdminAcc =
+          snapshot.accounts.find((a) => a.id === 'usr-super-admin') ||
+          INITIAL_ACCOUNTS.find((a) => a.id === 'usr-super-admin');
+        if (superAdminAcc) {
+          void persistOfficerAccountAndInviteToFirestore(superAdminAcc).catch((e) => {
+            console.warn('Super_Admin auto-sync notice:', e);
+          });
+        }
       })
       .catch((err) => {
         setFirebaseError(err instanceof Error ? err : new Error(String(err)));
@@ -570,7 +605,43 @@ export function useDbdStore() {
           const selfAcc = prev.accounts.find(
             (a) => a.id === firebaseSession.firebaseUser.uid
           );
-          const filteredCloud = cloudAccounts.filter(
+
+          // Preserve passwords from prev.accounts and INITIAL_ACCOUNTS
+          const existingPasswordMap = new Map<string, string>();
+          for (const acc of INITIAL_ACCOUNTS) {
+            if (acc.password) {
+              existingPasswordMap.set(acc.id, acc.password);
+              if (acc.username) existingPasswordMap.set(acc.username.toLowerCase(), acc.password);
+              if (acc.email) existingPasswordMap.set(acc.email.toLowerCase(), acc.password);
+            }
+          }
+          for (const acc of prev.accounts) {
+            if (acc.password) {
+              existingPasswordMap.set(acc.id, acc.password);
+              if (acc.username) existingPasswordMap.set(acc.username.toLowerCase(), acc.password);
+              if (acc.email) existingPasswordMap.set(acc.email.toLowerCase(), acc.password);
+            }
+          }
+
+          const hydratedCloud = cloudAccounts.map((acc) => {
+            const preservedPassword =
+              acc.password ||
+              existingPasswordMap.get(acc.id) ||
+              (acc.username ? existingPasswordMap.get(acc.username.toLowerCase()) : undefined) ||
+              (acc.email ? existingPasswordMap.get(acc.email.toLowerCase()) : undefined) ||
+              '';
+            return {
+              ...acc,
+              password: preservedPassword,
+            };
+          });
+
+          // Ensure default seed accounts (including usr-super-admin) are preserved if not yet in cloud
+          const cloudIds = new Set(hydratedCloud.map((a) => a.id));
+          const missingDefaults = INITIAL_ACCOUNTS.filter((initAcc) => !cloudIds.has(initAcc.id));
+          const allMerged = [...hydratedCloud, ...missingDefaults];
+
+          const filteredCloud = allMerged.filter(
             (a) => a.id !== firebaseSession.firebaseUser.uid
           );
           return {

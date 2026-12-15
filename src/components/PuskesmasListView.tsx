@@ -171,40 +171,31 @@ export function PuskesmasListView({
     return map;
   }, [kelurahanList]);
 
+  const isRsUnit = (p: Puskesmas) => {
+    if (p.facilityType === 'rs_klinik') return true;
+    if (p.facilityType === 'puskesmas') return false;
+    const kat = p.kategori?.trim() || '';
+    const name = p.name.trim();
+    return (
+      /\b(rs|rsu|rsud|rsia|rsup|rumah sakit|klinik)\b/i.test(kat) ||
+      /\b(rs|rsu|rsud|rsia|rsup|rumah sakit|klinik)\b/i.test(name)
+    );
+  };
+
   const puskesmasCount = useMemo(
-    () =>
-      puskesmasList.filter(
-        (p) =>
-          !(
-            p.facilityType === 'rs_klinik' ||
-            p.kategori?.toLowerCase().includes('rs') ||
-            p.kategori?.toLowerCase().includes('klinik') ||
-            p.kategori?.toLowerCase().includes('rumah sakit')
-          )
-      ).length,
+    () => puskesmasList.filter((p) => !isRsUnit(p)).length,
     [puskesmasList]
   );
 
   const rsKlinikCount = useMemo(
-    () =>
-      puskesmasList.filter(
-        (p) =>
-          p.facilityType === 'rs_klinik' ||
-          p.kategori?.toLowerCase().includes('rs') ||
-          p.kategori?.toLowerCase().includes('klinik') ||
-          p.kategori?.toLowerCase().includes('rumah sakit')
-      ).length,
+    () => puskesmasList.filter((p) => isRsUnit(p)).length,
     [puskesmasList]
   );
 
   const filteredList = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const matched = puskesmasList.filter((p) => {
-      const isRs =
-        p.facilityType === 'rs_klinik' ||
-        p.kategori?.toLowerCase().includes('rs') ||
-        p.kategori?.toLowerCase().includes('klinik') ||
-        p.kategori?.toLowerCase().includes('rumah sakit');
+      const isRs = isRsUnit(p);
 
       if (activeSubMenu === 'rs_klinik' && !isRs) return false;
       if (activeSubMenu === 'puskesmas' && isRs) return false;

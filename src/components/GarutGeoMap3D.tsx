@@ -1,25 +1,8 @@
-import { useMemo, useState } from 'react';
-import { APIProvider, Map, AdvancedMarker, Pin } from '@vis.gl/react-google-maps';
-import {
-  Compass,
-  Crosshair,
-  Globe,
-  Map as MapIcon,
-  RotateCcw,
-  ZoomIn,
-  ZoomOut,
-} from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { APIProvider, Map, AdvancedMarker, useMap } from '@vis.gl/react-google-maps';
+import { Compass, Map as MapIcon } from 'lucide-react';
 import { DbdCase } from '../types/dbd';
-import {
-  GARUT_BOUNDARY_POLYGON,
-  GARUT_CIMANUK_RIVER,
-  GARUT_GEO_BOUNDS,
-  GARUT_HIGHWAY_CORRIDORS,
-  GARUT_KECAMATAN_GEO,
-  GARUT_MOUNTAIN_PEAKS,
-  GARUT_WORLD_BOUNDARY,
-  lonLatToWorldXZ,
-} from '../data/garutGeoMap';
+import { GARUT_GEO_BOUNDS } from '../data/garutGeoMap';
 
 export interface GarutPuskesmasMapItem {
   id: string;
@@ -51,7 +34,7 @@ export interface GarutPuskesmasMapItem {
 
 interface GarutGeoMap3DProps {
   items: GarutPuskesmasMapItem[];
-  selectedId: string;
+  selectedId: string | null;
   focusTrigger: number;
   onSelect: (id: string) => void;
 }
@@ -62,19 +45,39 @@ function getDotColorHex(item: GarutPuskesmasMapItem): string {
   return '#16a34a';
 }
 
+function MapFocusController({
+  items,
+  selectedId,
+  focusTrigger,
+}: {
+  items: GarutPuskesmasMapItem[];
+  selectedId: string | null;
+  focusTrigger: number;
+}) {
+  const map = useMap();
+
+  useEffect(() => {
+    if (!map || !selectedId || focusTrigger === 0) return;
+    const target = items.find((i) => i.id === selectedId);
+    if (!target) return;
+    map.panTo({ lat: target.lat, lng: target.lon });
+    const currentZoom = map.getZoom();
+    if (!currentZoom || currentZoom < 13) {
+      map.setZoom(13);
+    }
+  }, [map, items, selectedId, focusTrigger]);
+
+  return null;
+}
+
 export function GarutGeoMap3D({
   items,
   selectedId,
-  focusTrigger: _focusTrigger,
+  focusTrigger,
   onSelect,
 }: GarutGeoMap3DProps) {
   const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '';
   const [hoveredItem, setHoveredItem] = useState<GarutPuskesmasMapItem | null>(null);
-
-  const selectedItem = useMemo(
-    () => items.find((i) => i.id === selectedId) ?? items[0] ?? null,
-    [items, selectedId]
-  );
 
   // If Google Maps API key is configured, render official Google Maps SDK (@vis.gl/react-google-maps)
   if (apiKey) {
@@ -90,6 +93,11 @@ export function GarutGeoMap3D({
             gestureHandling="greedy"
             disableDefaultUI={false}
           >
+            <MapFocusController
+              items={items}
+              selectedId={selectedId}
+              focusTrigger={focusTrigger}
+            />
             {items.map((item) => {
               const active = item.id === selectedId;
               const color = getDotColorHex(item);
@@ -98,15 +106,22 @@ export function GarutGeoMap3D({
                   key={item.id}
                   position={{ lat: item.lat, lng: item.lon }}
                   onClick={() => onSelect(item.id)}
-                  onMouseEnter={() => setHoveredItem(item)}
-                  onMouseLeave={() => setHoveredItem(null)}
                   title={`${item.name} - ${item.totalKasus} Kasus`}
                 >
-                  <Pin
-                    background={color}
-                    borderColor="#0f172a"
-                    glyphColor="#ffffff"
-                    scale={active ? 1.35 : 1.1}
+                  <div
+                    onMouseEnter={() => setHoveredItem(item)}
+                    onMouseLeave={() => setHoveredItem(null)}
+                    style={{
+                      width: active ? '22px' : '14px',
+                      height: active ? '22px' : '14px',
+                      backgroundColor: color,
+                      border: active ? '3px solid #0f172a' : '2px solid #ffffff',
+                      borderRadius: '50%',
+                      boxShadow: '0 2px 6px rgba(0,0,0,0.3)',
+                      cursor: 'pointer',
+                      transition: 'transform 150ms ease',
+                    }}
+                    className="hover:scale-125"
                   />
                 </AdvancedMarker>
               );
@@ -121,8 +136,7 @@ export function GarutGeoMap3D({
         </div>
 
         {/* Legend */}
-        <div className="absolute bottom-3 left-3 right-3 z-10 bg-white px-3 py-2 rounded-xl shadow-md border border-slate-300 text-xs font-semibold text-slate-900 flex items-center justify-between gap-2">
-          <span className="text-slate-600">Pilih pin untuk detail Puskesmas</span>
+        <div className="absolute bottom-3 left-3 right-3 z-10 bg-white px-3 py-2 rounded-xl shadow-md border border-slate-300 text-xs font-semibold text-slate-900 flex items-center justify-end gap-3">
           <div className="flex items-center gap-3">
             <span className="flex items-center gap-1">
               <span className="w-2.5 h-2.5 rounded-full bg-emerald-600 inline-block" /> Aman

@@ -9,12 +9,14 @@ import {
 import firebaseConfig from '../firebase-applet-config.json';
 import {
   DbdCase,
+  KabupatenKota,
   Kecamatan,
   Kelurahan,
   MediaContentItem,
   Puskesmas,
   SystemSettings,
   TindakLanjutType,
+  UserAccount,
 } from './types/dbd';
 
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'rizkinurul71@gmail.com';
@@ -149,6 +151,48 @@ export function clampNumber(
   return Math.min(max, Math.max(min, num));
 }
 
+export function stripUndefinedDeep<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value
+      .filter((item) => item !== undefined)
+      .map((item) => stripUndefinedDeep(item)) as unknown as T;
+  }
+  if (
+    value !== null &&
+    typeof value === 'object' &&
+    Object.prototype.toString.call(value) === '[object Object]' &&
+    (Object.getPrototypeOf(value) === Object.prototype ||
+      Object.getPrototypeOf(value) === null)
+  ) {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v !== undefined) {
+        out[k] = stripUndefinedDeep(v);
+      }
+    }
+    return out as T;
+  }
+  return value;
+}
+
+export function emailToInviteId(email: string): string {
+  const normalized = email.trim().toLowerCase();
+  try {
+    const bytes = new TextEncoder().encode(normalized);
+    let bin = '';
+    bytes.forEach((b) => {
+      bin += String.fromCharCode(b);
+    });
+    const b64 = btoa(bin)
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/g, '');
+    return sanitizeId(`inv-${b64}`, 'inv-email');
+  } catch {
+    return sanitizeId(`inv-${normalized}`, 'inv-email');
+  }
+}
+
 const ALLOWED_TINDAK_LANJUT: TindakLanjutType[] = [
   'PSN 3M Plus',
   'Larvasidasi',
@@ -173,6 +217,16 @@ export function buildPuskesmasFirestoreFields(pkm: Puskesmas) {
       pkm.facilityType === 'rs_klinik'
         ? ('rs_klinik' as const)
         : ('puskesmas' as const),
+    updatedAt: serverTimestamp(),
+  };
+}
+
+export function buildKabupatenFirestoreFields(kab: KabupatenKota) {
+  return {
+    code: truncateNonEmpty(kab.code, 32, '3205'),
+    name: truncateNonEmpty(kab.name, 120, 'Kabupaten Garut'),
+    type: kab.type === 'Kota' ? ('Kota' as const) : ('Kabupaten' as const),
+    population: clampNumber(kab.population, 0, 100_000_000, 0),
     updatedAt: serverTimestamp(),
   };
 }
@@ -331,7 +385,9 @@ export function buildCaseFirestoreUpdatableFields(
       : 'Dirawat') as DbdCase['statusAkhir'],
     tanggalAkhirPemantauan: truncateBounded(item.tanggalAkhirPemantauan, 20, ''),
     monitoringStatus:
-      item.monitoringStatus === 'Selesai Pemantauan'
+      item.monitoringStatus === 'Selesai Pemantauan' ||
+      item.monitoringStatus === 'Selesai Perawatan' ||
+      item.statusAkhir !== 'Dirawat'
         ? ('Selesai Pemantauan' as const)
         : ('Aktif Dipantau' as const),
     monitoringLogs,
@@ -525,6 +581,119 @@ export function buildCaseFirestoreUpdatableFields(
   };
 }
 
+export function buildPublicCaseSummaryUpdatableFields(
+  item: DbdCase,
+  isAdminActor: boolean
+) {
+  const caseCategories = Array.from(
+    new Set(
+      (item.caseCategories ?? ['Dengue']).filter((cat) =>
+        (ALLOWED_CASE_CATEGORIES as readonly string[]).includes(cat)
+      )
+    )
+  ).slice(0, 3);
+
+  const categoryDiagnoses: Record<string, string> = {};
+  if (item.categoryDiagnoses?.dengue) {
+    categoryDiagnoses.dengue = truncateNonEmpty(
+      item.categoryDiagnoses.dengue,
+      32,
+      'DBD'
+    );
+  }
+  if (item.categoryDiagnoses?.chikungunya) {
+    categoryDiagnoses.chikungunya = truncateNonEmpty(
+      item.categoryDiagnoses.chikungunya,
+      48,
+      'Suspek Chikungunya'
+    );
+  }
+  if (item.categoryDiagnoses?.malaria) {
+    categoryDiagnoses.malaria = truncateNonEmpty(
+      item.categoryDiagnoses.malaria,
+      48,
+      'Suspek Malaria'
+    );
+  }
+
+  const base = {
+    kabupatenKotaId: sanitizeId(item.kabupatenKotaId, 'kab-3205'),
+    kecamatanId: sanitizeId(item.kecamatanId, 'kec-320501'),
+    statusPerawatan:
+      item.statusPerawatan === 'Rawat Jalan'
+        ? ('Rawat Jalan' as const)
+        : ('Rawat Inap' as const),
+    tipeFaskesPerawat:
+      item.tipeFaskesPerawat === 'Puskesmas DTP'
+        ? ('Puskesmas DTP' as const)
+        : item.tipeFaskesPerawat === 'Rumah Sakit'
+          ? ('Rumah Sakit' as const)
+          : ('' as const),
+    faskesPerawatId: sanitizeOptionalId(item.faskesPerawatId),
+    faskesPerawat: truncateNonEmpty(item.faskesPerawat, 160, '-'),
+    tanggalSakit: normalizeDateStr(item.tanggalSakit),
+    mingguEpidemiologi: clampNumber(item.mingguEpidemiologi, 1, 53, 1),
+    tahun: clampNumber(item.tahun, 2000, 2100, 2026),
+    caseCategories,
+    categoryDiagnoses,
+    diagnosis: (['DD', 'DBD', 'SSD', 'Suspek'].includes(item.diagnosis)
+      ? item.diagnosis
+      : 'DBD') as DbdCase['diagnosis'],
+    statusAkhir: (['Dirawat', 'Sembuh', 'Meninggal'].includes(item.statusAkhir)
+      ? item.statusAkhir
+      : 'Dirawat') as DbdCase['statusAkhir'],
+    peStatus: (item.pe?.statusPe === 'Sudah PE'
+      ? 'Sudah PE'
+      : 'Belum PE') as DbdCase['pe']['statusPe'],
+    peRumahDiperiksa: clampNumber(item.pe?.rumahDiperiksa, 0, 100_000, 0),
+    peAbj: clampNumber(item.pe?.abj, 0, 100, 0),
+    chikungunyaIgm: ((ALLOWED_LAB_STATUS as readonly string[]).includes(
+      item.lab?.chikungunyaIgm || ''
+    )
+      ? item.lab.chikungunyaIgm
+      : 'Belum Diperiksa') as NonNullable<DbdCase['lab']['chikungunyaIgm']>,
+    chikungunyaPcr: ((ALLOWED_LAB_STATUS as readonly string[]).includes(
+      item.lab?.chikungunyaPcr || ''
+    )
+      ? item.lab.chikungunyaPcr
+      : 'Belum Diperiksa') as NonNullable<DbdCase['lab']['chikungunyaPcr']>,
+    malariaRdt: ((ALLOWED_LAB_STATUS as readonly string[]).includes(
+      item.lab?.malariaRdt || ''
+    )
+      ? item.lab.malariaRdt
+      : 'Belum Diperiksa') as NonNullable<DbdCase['lab']['malariaRdt']>,
+    malariaMikroskopis: ((ALLOWED_MALARIA_MICRO as readonly string[]).includes(
+      item.lab?.malariaMikroskopis || ''
+    )
+      ? item.lab.malariaMikroskopis
+      : 'Belum Diperiksa') as NonNullable<
+      DbdCase['lab']['malariaMikroskopis']
+    >,
+    updatedAt: serverTimestamp(),
+  };
+
+  if (isAdminActor) {
+    return {
+      ...base,
+      puskesmasId: sanitizeId(item.puskesmasId, 'pkm-garut-1030644'),
+      verificationStatus: ([
+        'Menunggu Verifikasi',
+        'Terverifikasi',
+        'Perlu Revisi',
+      ].includes(item.verificationStatus)
+        ? item.verificationStatus
+        : 'Menunggu Verifikasi') as DbdCase['verificationStatus'],
+      isKlbFlag: Boolean(item.isKlbFlag),
+    };
+  }
+
+  return {
+    ...base,
+    puskesmasId: sanitizeId(item.puskesmasId, 'pkm-garut-1030644'),
+    verificationStatus: 'Menunggu Verifikasi' as const,
+  };
+}
+
 export function buildMediaFirestoreFields(item: MediaContentItem) {
   return {
     type: item.type === 'berita' ? 'berita' : ('program' as const),
@@ -542,6 +711,50 @@ export function buildMediaFirestoreFields(item: MediaContentItem) {
   };
 }
 
+export function buildOfficerAccountUpdatableFields(acc: UserAccount) {
+  const email = truncateNonEmpty(acc.email.trim().toLowerCase(), 160, 'petugas@dinkes.go.id');
+  return {
+    username: truncateBounded(acc.username, 80, ''),
+    name: truncateNonEmpty(acc.name, 120, 'Petugas'),
+    email: email.length >= 3 ? email : 'petugas@dinkes.go.id',
+    role:
+      acc.role === 'dinkes'
+        ? ('dinkes' as const)
+        : acc.role === 'rumah_sakit'
+          ? ('rumah_sakit' as const)
+          : ('puskesmas' as const),
+    canSwitchPortal: Boolean(acc.canSwitchPortal),
+    unitName: truncateNonEmpty(acc.unitName, 160, 'Unit Layanan'),
+    puskesmasId: sanitizeOptionalId(acc.puskesmasId),
+    kecamatanId: sanitizeOptionalId(acc.kecamatanId),
+    kabupatenKotaId: sanitizeOptionalId(acc.kabupatenKotaId),
+    nip: truncateBounded(acc.nip, 40, '-'),
+    phone: truncateBounded(acc.phone, 32, '-'),
+    updatedAt: serverTimestamp(),
+  };
+}
+
+export function buildAccountInviteUpdatableFields(acc: UserAccount) {
+  const email = truncateNonEmpty(acc.email.trim().toLowerCase(), 160, 'petugas@dinkes.go.id');
+  return {
+    email: email.length >= 3 ? email : 'petugas@dinkes.go.id',
+    name: truncateNonEmpty(acc.name, 120, 'Petugas'),
+    role:
+      acc.role === 'dinkes'
+        ? ('dinkes' as const)
+        : acc.role === 'rumah_sakit'
+          ? ('rumah_sakit' as const)
+          : ('puskesmas' as const),
+    unitName: truncateNonEmpty(acc.unitName, 160, 'Unit Layanan'),
+    puskesmasId: sanitizeOptionalId(acc.puskesmasId),
+    kecamatanId: sanitizeOptionalId(acc.kecamatanId),
+    kabupatenKotaId: sanitizeOptionalId(acc.kabupatenKotaId),
+    nip: truncateBounded(acc.nip, 40, '-'),
+    phone: truncateBounded(acc.phone, 32, '-'),
+    updatedAt: serverTimestamp(),
+  };
+}
+
 export function buildAppSettingsFirestoreFields(
   settings: SystemSettings,
   uid: string
@@ -553,13 +766,13 @@ export function buildAppSettingsFirestoreFields(
       64,
       'jakarta-dm'
     ),
-    typographySettings: settings.typographySettings,
-    homeSettings: settings.homeSettings,
-    topHeaderSettings: settings.topHeaderSettings,
-    loginFormSettings: settings.loginFormSettings,
-    dinkesPageSettings: settings.dinkesPageSettings,
-    puskesmasPageSettings: settings.puskesmasPageSettings,
-    rsPageSettings: settings.rsPageSettings,
+    typographySettings: stripUndefinedDeep(settings.typographySettings),
+    homeSettings: stripUndefinedDeep(settings.homeSettings),
+    topHeaderSettings: stripUndefinedDeep(settings.topHeaderSettings),
+    loginFormSettings: stripUndefinedDeep(settings.loginFormSettings),
+    dinkesPageSettings: stripUndefinedDeep(settings.dinkesPageSettings),
+    puskesmasPageSettings: stripUndefinedDeep(settings.puskesmasPageSettings),
+    rsPageSettings: stripUndefinedDeep(settings.rsPageSettings),
     updatedByUid: sanitizeId(uid, 'admin'),
     updatedAt: serverTimestamp(),
   };

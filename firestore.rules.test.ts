@@ -178,4 +178,41 @@ export const DIRTY_DOZEN_CASES: SecurityTestCase[] = [
     payload: { createdAt: '1999-01-01T00:00:00Z', updatedAt: '1999-01-01T00:00:00Z' },
     expected: 'PERMISSION_DENIED',
   },
+  {
+    id: 13,
+    name: 'Shadow PII Field Injection on Public Case Summary',
+    operation: 'create',
+    path: '/public_cases/case-pub-pii',
+    auth: {
+      uid: 'usr-pkm-a',
+      email: 'pkm.a@garutkab.go.id',
+      email_verified: true,
+    },
+    payload: { id: 'case-pub-pii', nik: '3205010000000001', namaPasien: 'Leaked' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 14,
+    name: 'Non-Admin Officer Roster Scrape',
+    operation: 'list',
+    path: '/officer_accounts',
+    auth: {
+      uid: 'usr-pkm-a',
+      email: 'pkm.a@garutkab.go.id',
+      email_verified: true,
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 15,
+    name: 'Cross-Email Account Invite Read',
+    operation: 'get',
+    path: '/account_invites/b3RoZXJAZ2FydXRrYWIuZ28uaWQ',
+    auth: {
+      uid: 'usr-pkm-a',
+      email: 'pkm.a@garutkab.go.id',
+      email_verified: true,
+    },
+    expected: 'PERMISSION_DENIED',
+  },
 ];

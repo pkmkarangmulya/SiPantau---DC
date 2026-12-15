@@ -132,7 +132,7 @@ function stripBackgroundOnCanvas(
   return canvas.toDataURL('image/png');
 }
 
-function renderSourceToCanvas(src: string, maxSide = 512): Promise<HTMLCanvasElement> {
+function renderSourceToCanvas(src: string, maxSide = 320): Promise<HTMLCanvasElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => {
@@ -166,7 +166,7 @@ export function processLogoUpload(
     reader.onload = async () => {
       const rawDataUrl = reader.result as string;
       try {
-        const canvas = await renderSourceToCanvas(rawDataUrl, 512);
+        const canvas = await renderSourceToCanvas(rawDataUrl, 320);
         if (options.removeBg) {
           resolve(stripBackgroundOnCanvas(canvas, options.tolerance ?? 38));
         } else {
@@ -174,7 +174,7 @@ export function processLogoUpload(
             file.type === 'image/png' || file.type === 'image/webp'
               ? 'image/png'
               : 'image/jpeg';
-          resolve(canvas.toDataURL(mime, 0.96));
+          resolve(canvas.toDataURL(mime, 0.9));
         }
       } catch {
         resolve(rawDataUrl);
@@ -189,7 +189,7 @@ export async function removeBgFromDataUrl(
   tolerance = 38
 ): Promise<string> {
   try {
-    const canvas = await renderSourceToCanvas(dataUrl, 512);
+    const canvas = await renderSourceToCanvas(dataUrl, 320);
     return stripBackgroundOnCanvas(canvas, tolerance);
   } catch {
     return dataUrl;

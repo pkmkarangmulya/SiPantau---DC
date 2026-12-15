@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
+  Activity,
   BarChart3,
   Building2,
   Crosshair,
@@ -10,6 +11,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import {
+  CaseCategory,
   DbdCase,
   KabupatenKota,
   Kecamatan,
@@ -30,6 +32,32 @@ interface PublicDashboard3DProps {
 
 type VisualMode = 'all' | 'map' | 'diagram' | 'chart' | 'pie';
 type PkmFilterMode = 'all' | 'with_cases' | 'alert';
+
+function isRsFacility(p: Puskesmas): boolean {
+  if (p.facilityType === 'rs_klinik') return true;
+  if (p.facilityType === 'puskesmas') return false;
+  const name = p.name.trim();
+  const kat = p.kategori?.trim() || '';
+  return (
+    /\b(rs|rsu|rsud|rsia|rsup|rumah sakit|klinik)\b/i.test(name) ||
+    /\b(rs|rsu|rsud|rsia|rsup|rumah sakit|klinik)\b/i.test(kat)
+  );
+}
+
+function getCaseCategories(c: DbdCase): CaseCategory[] {
+  const cats = new Set<CaseCategory>();
+  if (c.caseCategories && c.caseCategories.length > 0) {
+    c.caseCategories.forEach((cat) => cats.add(cat));
+  } else {
+    if (c.categoryDiagnoses?.dengue) cats.add('Dengue');
+    if (c.categoryDiagnoses?.chikungunya) cats.add('Chikungunya');
+    if (c.categoryDiagnoses?.malaria) cats.add('Malaria');
+    if (cats.size === 0) {
+      cats.add('Dengue');
+    }
+  }
+  return Array.from(cats);
+}
 
 function polarToCartesian(
   cx: number,
@@ -84,7 +112,7 @@ export function PublicDashboard3D({
   kelurahanList,
 }: PublicDashboard3DProps) {
   const [visualMode, setVisualMode] = useState<VisualMode>('all');
-  const [selectedPkmId, setSelectedPkmId] = useState<string>('pkm-garut-1030644');
+  const [selectedPkmId, setSelectedPkmId] = useState<string | null>(null);
   const [focusTrigger, setFocusTrigger] = useState<number>(0);
   const [pkmQuery, setPkmQuery] = useState<string>('');
   const [pkmFilterMode, setPkmFilterMode] = useState<PkmFilterMode>('all');
@@ -95,16 +123,44 @@ export function PublicDashboard3D({
     [kecamatanList]
   );
 
-  // Filter strictly Kabupaten Garut Puskesmas & cases for the Garut Geographic Map
+  const pkmMap = useMemo(
+    () => new Map(puskesmasList.map((p) => [p.id, p])),
+    [puskesmasList]
+  );
+
+  const garutPuskesmasOnly = useMemo(
+    () =>
+      puskesmasList.filter(
+        (p) => p.kabupatenKotaId === 'kab-3205' && !isRsFacility(p)
+      ),
+    [puskesmasList]
+  );
+
+  const garutRsOnly = useMemo(
+    () =>
+      puskesmasList.filter(
+        (p) => p.kabupatenKotaId === 'kab-3205' && isRsFacility(p)
+      ),
+    [puskesmasList]
+  );
+
+  // Filter strictly Kabupaten Garut Puskesmas (67 Puskesmas, terpisah dari Rumah Sakit)
   const garutPuskesmasItems: GarutPuskesmasMapItem[] = useMemo(() => {
-    const garutList = puskesmasList.filter((p) => p.kabupatenKotaId === 'kab-3205');
-    return garutList.map((pkm, idx) => {
+    return garutPuskesmasOnly.map((pkm, idx) => {
       const pkmCases = cases.filter((c) => c.puskesmasId === pkm.id);
       const totalKasus = pkmCases.length;
-      const dbdCount = pkmCases.filter((c) => c.diagnosis === 'DBD').length;
-      const ddCount = pkmCases.filter((c) => c.diagnosis === 'DD').length;
-      const ssdCount = pkmCases.filter((c) => c.diagnosis === 'SSD').length;
-      const suspekCount = pkmCases.filter((c) => c.diagnosis === 'Suspek').length;
+      const dbdCount = pkmCases.filter(
+        (c) => getCaseCategories(c).includes('Dengue') && (c.categoryDiagnoses?.dengue || c.diagnosis) === 'DBD'
+      ).length;
+      const ddCount = pkmCases.filter(
+        (c) => getCaseCategories(c).includes('Dengue') && (c.categoryDiagnoses?.dengue || c.diagnosis) === 'DD'
+      ).length;
+      const ssdCount = pkmCases.filter(
+        (c) => getCaseCategories(c).includes('Dengue') && (c.categoryDiagnoses?.dengue || c.diagnosis) === 'SSD'
+      ).length;
+      const suspekCount = pkmCases.filter(
+        (c) => getCaseCategories(c).includes('Dengue') && (c.categoryDiagnoses?.dengue || c.diagnosis) === 'Suspek'
+      ).length;
       const dirawatCount = pkmCases.filter((c) => c.statusAkhir === 'Dirawat').length;
       const sembuhCount = pkmCases.filter((c) => c.statusAkhir === 'Sembuh').length;
       const meninggalCount = pkmCases.filter((c) => c.statusAkhir === 'Meninggal').length;
@@ -162,7 +218,7 @@ export function PublicDashboard3D({
         cases: pkmCases,
       };
     });
-  }, [puskesmasList, cases, kecMap, kelurahanList]);
+  }, [garutPuskesmasOnly, cases, kecMap, kelurahanList]);
 
   const filteredMapItems = useMemo(() => {
     const q = pkmQuery.trim().toLowerCase();
@@ -184,31 +240,172 @@ export function PublicDashboard3D({
     });
   }, [garutPuskesmasItems, pkmFilterMode, pkmQuery]);
 
+  const activePkmItem = useMemo(
+    () =>
+      selectedPkmId
+        ? (garutPuskesmasItems.find((p) => p.id === selectedPkmId) ?? null)
+        : null,
+    [garutPuskesmasItems, selectedPkmId]
+  );
+
+  // Kasus yang ditampilkan mengikuti filter klik Puskesmas (default: seluruh wilayah)
+  const scopedCases = useMemo(
+    () =>
+      selectedPkmId
+        ? cases.filter((c) => c.puskesmasId === selectedPkmId)
+        : cases,
+    [cases, selectedPkmId]
+  );
+
+  const diseaseSummary = useMemo(() => {
+    let dengue = 0;
+    let chikungunya = 0;
+    let malaria = 0;
+    let dbd = 0;
+    let dd = 0;
+    let ssd = 0;
+    let suspek = 0;
+    let chikConfirm = 0;
+    let malConfirm = 0;
+
+    scopedCases.forEach((c) => {
+      const cats = getCaseCategories(c);
+      if (cats.includes('Dengue')) {
+        dengue += 1;
+        const dDiag = c.categoryDiagnoses?.dengue || c.diagnosis;
+        if (dDiag === 'DBD') dbd += 1;
+        else if (dDiag === 'DD') dd += 1;
+        else if (dDiag === 'SSD') ssd += 1;
+        else suspek += 1;
+      }
+      if (cats.includes('Chikungunya')) {
+        chikungunya += 1;
+        if (
+          c.categoryDiagnoses?.chikungunya === 'Konfirmasi Chikungunya' ||
+          c.lab?.chikungunyaIgm === 'Positif' ||
+          c.lab?.chikungunyaPcr === 'Positif'
+        ) {
+          chikConfirm += 1;
+        }
+      }
+      if (cats.includes('Malaria')) {
+        malaria += 1;
+        if (
+          (c.categoryDiagnoses?.malaria &&
+            c.categoryDiagnoses.malaria !== 'Suspek Malaria') ||
+          c.lab?.malariaRdt === 'Positif' ||
+          (c.lab?.malariaMikroskopis &&
+            c.lab.malariaMikroskopis !== 'Belum Diperiksa' &&
+            c.lab.malariaMikroskopis !== 'Negatif')
+        ) {
+          malConfirm += 1;
+        }
+      }
+    });
+
+    const dirawat = scopedCases.filter((c) => c.statusAkhir === 'Dirawat').length;
+    const sembuh = scopedCases.filter((c) => c.statusAkhir === 'Sembuh').length;
+    const meninggal = scopedCases.filter((c) => c.statusAkhir === 'Meninggal').length;
+    const verified = scopedCases.filter(
+      (c) => c.verificationStatus === 'Terverifikasi'
+    ).length;
+    const pending = scopedCases.filter(
+      (c) => c.verificationStatus === 'Menunggu Verifikasi'
+    ).length;
+    const revision = scopedCases.filter(
+      (c) => c.verificationStatus === 'Perlu Revisi'
+    ).length;
+
+    return {
+      total: scopedCases.length,
+      dengue,
+      chikungunya,
+      malaria,
+      dbd,
+      dd,
+      ssd,
+      suspek,
+      chikConfirm,
+      malConfirm,
+      dirawat,
+      sembuh,
+      meninggal,
+      verified,
+      pending,
+      revision,
+    };
+  }, [scopedCases]);
+
+  const facilityStats = useMemo(() => {
+    const pkmCaseSet = new Set(scopedCases.map((c) => c.puskesmasId));
+    const affectedPuskesmas = selectedPkmId
+      ? scopedCases.length > 0
+        ? 1
+        : 0
+      : garutPuskesmasOnly.filter((p) => pkmCaseSet.has(p.id)).length;
+
+    let activeRs = 0;
+    const rsMatchedCaseIds = new Set<string>();
+
+    garutRsOnly.forEach((rs) => {
+      const rsNameLower = rs.name.trim().toLowerCase();
+      const matched = scopedCases.filter(
+        (c) =>
+          c.puskesmasId === rs.id ||
+          c.faskesPerawatId === rs.id ||
+          (c.faskesPerawat || '').trim().toLowerCase() === rsNameLower
+      );
+      if (matched.length > 0) {
+        activeRs += 1;
+        matched.forEach((m) => rsMatchedCaseIds.add(m.id));
+      }
+    });
+
+    scopedCases.forEach((c) => {
+      if (c.tipeFaskesPerawat === 'Rumah Sakit') {
+        rsMatchedCaseIds.add(c.id);
+      }
+    });
+
+    return {
+      totalPuskesmas: garutPuskesmasOnly.length,
+      affectedPuskesmas,
+      puskesmasWilayahCases: scopedCases.filter((c) =>
+        garutPuskesmasOnly.some((p) => p.id === c.puskesmasId)
+      ).length,
+      totalRs: garutRsOnly.length,
+      activeRs,
+      rsCases: rsMatchedCaseIds.size,
+    };
+  }, [garutPuskesmasOnly, garutRsOnly, scopedCases, selectedPkmId]);
+
   const garutSummary = useMemo(() => {
     const garutKab = kabupatenKotaList.find((k) => k.id === 'kab-3205');
     const totalPop = garutKab?.population || 2636000;
-    const garutCases = cases.filter((c) => c.kabupatenKotaId === 'kab-3205');
-    const activePkmCount = garutPuskesmasItems.filter(
-      (i) => i.totalKasus > 0
-    ).length;
-    const highAlertCount = garutPuskesmasItems.filter(
-      (i) => i.alertLevel === 'Prioritas Tinggi'
-    ).length;
+    const garutCases = scopedCases.filter((c) => c.kabupatenKotaId === 'kab-3205');
+    const activePkmCount = selectedPkmId
+      ? garutCases.length > 0
+        ? 1
+        : 0
+      : garutPuskesmasItems.filter((i) => i.totalKasus > 0).length;
+    const highAlertCount = selectedPkmId
+      ? activePkmItem?.alertLevel === 'Prioritas Tinggi'
+        ? 1
+        : 0
+      : garutPuskesmasItems.filter((i) => i.alertLevel === 'Prioritas Tinggi').length;
     return {
       totalPop,
       totalCases: garutCases.length,
       activePkmCount,
       highAlertCount,
     };
-  }, [kabupatenKotaList, cases, garutPuskesmasItems]);
-
-  const activePkmItem = useMemo(
-    () =>
-      garutPuskesmasItems.find((p) => p.id === selectedPkmId) ??
-      garutPuskesmasItems[0] ??
-      null,
-    [garutPuskesmasItems, selectedPkmId]
-  );
+  }, [
+    kabupatenKotaList,
+    scopedCases,
+    selectedPkmId,
+    garutPuskesmasItems,
+    activePkmItem,
+  ]);
 
   const quickPuskesmasList = useMemo(() => {
     return [...filteredMapItems].sort(
@@ -217,12 +414,27 @@ export function PublicDashboard3D({
   }, [filteredMapItems]);
 
   const programStats = useMemo(() => {
-    const totalPop = kabupatenKotaList.reduce((s, k) => s + k.population, 0);
-    const total = cases.length;
-    const deaths = cases.filter((c) => c.statusAkhir === 'Meninggal').length;
-    const peDone = cases.filter((c) => c.pe.statusPe === 'Sudah PE').length;
-    const verified = cases.filter((c) => c.verificationStatus === 'Terverifikasi').length;
-    const abjCases = cases.filter(
+    let totalPop = kabupatenKotaList.reduce((s, k) => s + k.population, 0);
+    if (selectedPkmId) {
+      const pkmKelPop = kelurahanList
+        .filter((k) => k.puskesmasId === selectedPkmId)
+        .reduce((s, k) => s + (k.population || 0), 0);
+      if (pkmKelPop > 0) {
+        totalPop = pkmKelPop;
+      } else {
+        const pkmObj = pkmMap.get(selectedPkmId);
+        const kecPop = pkmObj ? kecMap.get(pkmObj.kecamatanId)?.population : 0;
+        if (kecPop && kecPop > 0) totalPop = kecPop;
+      }
+    }
+
+    const total = scopedCases.length;
+    const deaths = scopedCases.filter((c) => c.statusAkhir === 'Meninggal').length;
+    const peDone = scopedCases.filter((c) => c.pe.statusPe === 'Sudah PE').length;
+    const verified = scopedCases.filter(
+      (c) => c.verificationStatus === 'Terverifikasi'
+    ).length;
+    const abjCases = scopedCases.filter(
       (c) => c.pe.statusPe === 'Sudah PE' && c.pe.rumahDiperiksa > 0
     );
     const avgAbj =
@@ -246,7 +458,14 @@ export function PublicDashboard3D({
       cfr,
       verifPct,
     };
-  }, [cases, kabupatenKotaList]);
+  }, [
+    scopedCases,
+    kabupatenKotaList,
+    selectedPkmId,
+    kelurahanList,
+    pkmMap,
+    kecMap,
+  ]);
 
   const targetVsCapaian = useMemo(
     () => [
@@ -300,7 +519,7 @@ export function PublicDashboard3D({
     ];
     return labels.map((label, idx) => {
       const m = idx + 1;
-      const inMonth = cases.filter(
+      const inMonth = scopedCases.filter(
         (c) => Number(c.tanggalSakit.slice(5, 7)) === m
       );
       return {
@@ -308,37 +527,51 @@ export function PublicDashboard3D({
         total: inMonth.length,
       };
     });
-  }, [cases]);
+  }, [scopedCases]);
 
   const pieSlices = useMemo(() => {
     const raw = [
       {
         id: 'DBD',
         label: 'DBD',
-        count: cases.filter((c) => c.diagnosis === 'DBD').length,
+        count: diseaseSummary.dbd,
         topColor: '#009e54',
         sideColor: '#066338',
       },
       {
         id: 'DD',
         label: 'DD',
-        count: cases.filter((c) => c.diagnosis === 'DD').length,
+        count: diseaseSummary.dd,
         topColor: '#44de8a',
         sideColor: '#1bc469',
       },
       {
         id: 'SSD',
         label: 'SSD',
-        count: cases.filter((c) => c.diagnosis === 'SSD').length,
+        count: diseaseSummary.ssd,
         topColor: '#dc2626',
         sideColor: '#991b1b',
       },
       {
         id: 'Suspek',
-        label: 'Suspek',
-        count: cases.filter((c) => c.diagnosis === 'Suspek').length,
+        label: 'Suspek Dengue',
+        count: diseaseSummary.suspek,
         topColor: '#f59e0b',
         sideColor: '#b45309',
+      },
+      {
+        id: 'Chikungunya',
+        label: 'Chikungunya',
+        count: diseaseSummary.chikungunya,
+        topColor: '#0284c7',
+        sideColor: '#0369a1',
+      },
+      {
+        id: 'Malaria',
+        label: 'Malaria',
+        count: diseaseSummary.malaria,
+        topColor: '#7c3aed',
+        sideColor: '#5b21b6',
       },
     ].filter((s) => s.count > 0);
 
@@ -359,23 +592,43 @@ export function PublicDashboard3D({
         endAngle,
       };
     });
-  }, [cases]);
+  }, [diseaseSummary]);
 
   const maxMonthCases = Math.max(1, ...monthlySeries.map((m) => m.total));
 
-  const handleSelectAndZoomPkm = (id: string) => {
-    setSelectedPkmId(id);
-    setFocusTrigger((n) => n + 1);
+  const handleToggleSelectPkm = (id: string) => {
+    setSelectedPkmId((prev) => {
+      if (prev === id) {
+        return null;
+      }
+      setFocusTrigger((n) => n + 1);
+      return id;
+    });
+  };
+
+  const handleZoomActivePkm = () => {
+    if (selectedPkmId) {
+      setFocusTrigger((n) => n + 1);
+    }
   };
 
   return (
     <div className="space-y-6">
       {/* Header + Mode Pilihan */}
       <div className="glass-panel rounded-2xl p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-        <div>
+        <div className="flex flex-wrap items-center gap-3">
           <h2 className="font-display text-2xl font-bold text-kemenkes-950 tracking-tight">
-            Peta Sebaran Kasus DBD/Chikungunya di Kabupaten Garut
+            Peta Sebaran Kasus Dengue, Chikungunya &amp; Malaria di Kabupaten Garut
           </h2>
+          {activePkmItem && (
+            <button
+              type="button"
+              onClick={() => handleToggleSelectPkm(activePkmItem.id)}
+              className="px-3 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition-colors cursor-pointer"
+            >
+              {activePkmItem.name}
+            </button>
+          )}
         </div>
 
         <div
@@ -484,23 +737,29 @@ export function PublicDashboard3D({
         </div>
       </div>
 
-      {/* PETA GEOGRAFIS KABUPATEN GARUT + TITIK SEBARAN PUSKESMAS */}
+      {/* PETA SEBARAN WILAYAH KABUPATEN GARUT + TITIK SEBARAN PUSKESMAS */}
       {(visualMode === 'all' || visualMode === 'map') && (
         <div className="glass-panel rounded-2xl p-6 space-y-5">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div>
               <h3 className="font-display text-lg font-bold text-kemenkes-950 flex items-center gap-2">
                 <MapPin className="w-5 h-5 text-kemenkes-700 shrink-0" />
-                <span>Peta Sebaran Kasus DBD/Chikungunya di Kabupaten Garut</span>
+                <span>Peta Sebaran Wilayah Kab. Garut</span>
               </h3>
-              <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-600">
-                <span>{garutPuskesmasItems.length} Puskesmas</span>
-                <span aria-hidden="true">·</span>
-                <span className="font-mono tabular-nums font-semibold text-kemenkes-900">
-                  {garutSummary.totalCases} Kasus Garut
+              <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                <span className="font-semibold text-kemenkes-900">
+                  {activePkmItem
+                    ? activePkmItem.name
+                    : `${facilityStats.totalPuskesmas} Puskesmas`}
                 </span>
                 <span aria-hidden="true">·</span>
-                <span>{garutSummary.activePkmCount} Unit Terdampak</span>
+                <span className="font-semibold text-sky-800">
+                  {facilityStats.totalRs} Rumah Sakit
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono tabular-nums font-semibold text-kemenkes-950">
+                  {garutSummary.totalCases} Kasus
+                </span>
                 {garutSummary.highAlertCount > 0 && (
                   <>
                     <span aria-hidden="true">·</span>
@@ -545,21 +804,33 @@ export function PublicDashboard3D({
                 items={filteredMapItems}
                 selectedId={selectedPkmId}
                 focusTrigger={focusTrigger}
-                onSelect={(id) => {
-                  setSelectedPkmId(id);
-                }}
+                onSelect={handleToggleSelectPkm}
               />
             </div>
 
-            {/* Panel Detail Puskesmas Terpilih + Pemilih Cepat Titik Puskesmas */}
+            {/* Panel Ringkasan Data Wilayah / Puskesmas Terfilter + Daftar Puskesmas */}
             <div className="xl:col-span-4 space-y-4">
-              {activePkmItem && (
-                <div className="p-4 rounded-xl bg-kemenkes-50/90 border border-kemenkes-200 space-y-3">
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="font-display text-base font-bold text-slate-950">
-                        {activePkmItem.name}
-                      </div>
+              <div className="p-4 rounded-xl bg-kemenkes-50/90 border border-kemenkes-200 space-y-3">
+                {/* Header Ringkasan: Seluruh Wilayah (Default) atau Puskesmas Terpilih */}
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-display text-base font-bold text-slate-950">
+                        {activePkmItem
+                          ? activePkmItem.name
+                          : 'Ringkasan Seluruh Wilayah'}
+                      </span>
+                      {activePkmItem && (
+                        <button
+                          type="button"
+                          onClick={() => handleToggleSelectPkm(activePkmItem.id)}
+                          className="px-2 py-0.5 rounded-md bg-slate-900 hover:bg-slate-800 text-white text-[10px] font-semibold cursor-pointer"
+                        >
+                          Terfilter
+                        </button>
+                      )}
+                    </div>
+                    {activePkmItem ? (
                       <div className="mt-0.5 text-xs text-slate-700 flex flex-wrap items-center gap-1.5">
                         <span className="font-mono font-bold text-kemenkes-800">
                           {activePkmItem.kodeKemenkes}
@@ -569,34 +840,110 @@ export function PublicDashboard3D({
                         <span aria-hidden="true">·</span>
                         <span>{activePkmItem.kategori}</span>
                       </div>
-                    </div>
+                    ) : (
+                      <div className="mt-0.5 text-xs text-slate-600">
+                        Kabupaten Garut · Total {diseaseSummary.total} Kasus
+                      </div>
+                    )}
+                  </div>
+
+                  {activePkmItem && (
                     <button
                       type="button"
-                      onClick={() => handleSelectAndZoomPkm(activePkmItem.id)}
+                      onClick={handleZoomActivePkm}
                       title="Zoom peta ke Puskesmas ini"
                       className="px-2.5 py-1.5 text-[11px] font-semibold bg-kemenkes-700 hover:bg-kemenkes-800 text-white rounded-lg transition-colors flex items-center gap-1 shrink-0"
                     >
                       <Crosshair className="w-3.5 h-3.5" />
                       <span>Zoom</span>
                     </button>
-                  </div>
+                  )}
+                </div>
 
+                {activePkmItem && (
                   <div className="text-[11px] text-slate-600 leading-relaxed">
                     {activePkmItem.address}
                   </div>
+                )}
 
-                  {/* Ringkasan Statistik Puskesmas */}
-                  <div className="grid grid-cols-2 gap-2 text-xs">
-                    <div className="p-2.5 rounded-lg bg-white border border-kemenkes-200/80">
-                      <div className="text-[11px] text-slate-500">Total Kasus</div>
-                      <div className="mt-0.5 font-mono tabular-nums text-lg font-bold text-kemenkes-950">
-                        {activePkmItem.totalKasus} Kasus
+                {/* Ringkasan Kasus: Dengue, Chikungunya & Malaria */}
+                <div className="space-y-1.5">
+                  <div className="text-[11px] font-bold text-kemenkes-900">
+                    Ringkasan Penyakit
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <div className="p-2.5 rounded-xl bg-white border border-emerald-200 text-center">
+                      <div className="text-[10px] font-bold text-emerald-800">
+                        Dengue
+                      </div>
+                      <div className="mt-0.5 font-mono tabular-nums text-lg font-bold text-emerald-950">
+                        {formatNumberId(diseaseSummary.dengue)}
                       </div>
                     </div>
-                    <div className="p-2.5 rounded-lg bg-white border border-kemenkes-200/80">
-                      <div className="text-[11px] text-slate-500">Status Wilayah</div>
-                      <div
-                        className={`mt-0.5 text-xs font-bold ${
+                    <div className="p-2.5 rounded-xl bg-white border border-sky-200 text-center">
+                      <div className="text-[10px] font-bold text-sky-800">
+                        Chikungunya
+                      </div>
+                      <div className="mt-0.5 font-mono tabular-nums text-lg font-bold text-sky-950">
+                        {formatNumberId(diseaseSummary.chikungunya)}
+                      </div>
+                    </div>
+                    <div className="p-2.5 rounded-xl bg-white border border-violet-200 text-center">
+                      <div className="text-[10px] font-bold text-violet-800">
+                        Malaria
+                      </div>
+                      <div className="mt-0.5 font-mono tabular-nums text-lg font-bold text-violet-950">
+                        {formatNumberId(diseaseSummary.malaria)}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Ringkasan Terpisah: Jumlah Puskesmas vs Jumlah Rumah Sakit */}
+                <div className="space-y-1.5 pt-1 border-t border-kemenkes-200">
+                  <div className="text-[11px] font-bold text-kemenkes-900">
+                    Fasyankes Terpisah
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 text-xs">
+                    <div className="p-2.5 rounded-lg bg-white border border-kemenkes-200">
+                      <div className="flex items-center gap-1.5 text-[11px] font-semibold text-kemenkes-800">
+                        <Building2 className="w-3.5 h-3.5 text-kemenkes-700 shrink-0" />
+                        <span>Jumlah Puskesmas</span>
+                      </div>
+                      <div className="mt-1 font-mono tabular-nums text-lg font-bold text-kemenkes-950">
+                        {selectedPkmId ? 1 : facilityStats.totalPuskesmas} Unit
+                      </div>
+                      <div className="mt-0.5 text-[10px] text-slate-600 tabular-nums">
+                        {selectedPkmId
+                          ? `${facilityStats.puskesmasWilayahCases} Kasus wilayah`
+                          : `${facilityStats.affectedPuskesmas} Ada kasus · ${facilityStats.puskesmasWilayahCases} Kasus`}
+                      </div>
+                    </div>
+
+                    <div className="p-2.5 rounded-lg bg-white border border-sky-200">
+                      <div className="flex items-center gap-1.5 text-[11px] font-semibold text-sky-800">
+                        <Activity className="w-3.5 h-3.5 text-sky-700 shrink-0" />
+                        <span>Jumlah Rumah Sakit</span>
+                      </div>
+                      <div className="mt-1 font-mono tabular-nums text-lg font-bold text-sky-950">
+                        {facilityStats.totalRs} Unit
+                      </div>
+                      <div className="mt-0.5 text-[10px] text-slate-600 tabular-nums">
+                        {facilityStats.activeRs} Menangani · {facilityStats.rsCases} Kasus
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Klasifikasi Klinis Dengue & Status Akhir */}
+                <div className="pt-2 border-t border-kemenkes-200 space-y-2">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-bold text-kemenkes-900">
+                      Klasifikasi Dengue
+                    </span>
+                    {activePkmItem && (
+                      <span
+                        className={`font-bold ${
                           activePkmItem.alertLevel === 'Prioritas Tinggi'
                             ? 'text-red-700'
                             : activePkmItem.alertLevel === 'Waspada'
@@ -605,164 +952,121 @@ export function PublicDashboard3D({
                         }`}
                       >
                         {activePkmItem.alertLevel}
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {[
+                      {
+                        label: 'DBD',
+                        count: diseaseSummary.dbd,
+                        cardCls: 'bg-white border-emerald-200 text-emerald-950',
+                        badgeCls: 'text-emerald-700',
+                      },
+                      {
+                        label: 'SSD',
+                        count: diseaseSummary.ssd,
+                        cardCls: 'bg-white border-red-200 text-red-950',
+                        badgeCls: 'text-red-700',
+                      },
+                      {
+                        label: 'DD',
+                        count: diseaseSummary.dd,
+                        cardCls: 'bg-white border-sky-200 text-sky-950',
+                        badgeCls: 'text-sky-700',
+                      },
+                      {
+                        label: 'Suspek',
+                        count: diseaseSummary.suspek,
+                        cardCls: 'bg-white border-amber-200 text-amber-950',
+                        badgeCls: 'text-amber-700',
+                      },
+                    ].map((cls) => (
+                      <div
+                        key={cls.label}
+                        className={`px-2 py-1.5 rounded-xl border text-center shadow-2xs ${cls.cardCls}`}
+                      >
+                        <div className={`text-[10px] font-bold ${cls.badgeCls}`}>
+                          {cls.label}
+                        </div>
+                        <div className="mt-0.5 font-mono tabular-nums text-sm font-bold">
+                          {cls.count}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-1.5 pt-1">
+                    <div className="px-2 py-1.5 rounded-xl bg-white border border-amber-200 text-center">
+                      <div className="text-[10px] font-bold text-amber-800">
+                        Dirawat
+                      </div>
+                      <div className="mt-0.5 font-mono tabular-nums text-sm font-bold text-slate-950">
+                        {diseaseSummary.dirawat}
+                      </div>
+                    </div>
+                    <div className="px-2 py-1.5 rounded-xl bg-white border border-emerald-200 text-center">
+                      <div className="text-[10px] font-bold text-emerald-800">
+                        Sembuh
+                      </div>
+                      <div className="mt-0.5 font-mono tabular-nums text-sm font-bold text-slate-950">
+                        {diseaseSummary.sembuh}
+                      </div>
+                    </div>
+                    <div className="px-2 py-1.5 rounded-xl bg-white border border-red-200 text-center">
+                      <div className="text-[10px] font-bold text-red-700">
+                        Meninggal
+                      </div>
+                      <div className="mt-0.5 font-mono tabular-nums text-sm font-bold text-red-700">
+                        {diseaseSummary.meninggal}
                       </div>
                     </div>
                   </div>
 
-                  {/* Klasifikasi dalam bentuk Card/Pil per Kategori tanpa separator "/" */}
-                  <div className="pt-2 border-t border-kemenkes-200 space-y-2">
-                    <div className="text-[11px] font-bold text-kemenkes-900">
-                      Klasifikasi Kasus
+                  <div className="p-2.5 rounded-xl bg-white border border-kemenkes-200/80 space-y-1 text-[11px]">
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-600">PE Selesai &amp; ABJ</span>
+                      <span className="font-mono tabular-nums font-semibold text-kemenkes-950">
+                        {programStats.peDone} dari {programStats.total} (
+                        {programStats.avgAbj > 0
+                          ? `${formatDecimalId(programStats.avgAbj, 1)}%`
+                          : '-'}
+                        )
+                      </span>
                     </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                      {[
-                        {
-                          label: 'DBD',
-                          count: activePkmItem.dbdCount,
-                          cardCls: 'bg-white border-emerald-200 text-emerald-950',
-                          badgeCls: 'text-emerald-700',
-                        },
-                        {
-                          label: 'SSD',
-                          count: activePkmItem.ssdCount,
-                          cardCls: 'bg-white border-red-200 text-red-950',
-                          badgeCls: 'text-red-700',
-                        },
-                        {
-                          label: 'DD',
-                          count: activePkmItem.ddCount,
-                          cardCls: 'bg-white border-sky-200 text-sky-950',
-                          badgeCls: 'text-sky-700',
-                        },
-                        {
-                          label: 'Suspek',
-                          count: activePkmItem.suspekCount,
-                          cardCls: 'bg-white border-amber-200 text-amber-950',
-                          badgeCls: 'text-amber-700',
-                        },
-                      ].map((cls) => (
-                        <div
-                          key={cls.label}
-                          className={`px-2.5 py-2 rounded-xl border text-center shadow-2xs ${cls.cardCls}`}
-                        >
-                          <div className={`text-[10px] font-bold ${cls.badgeCls}`}>
-                            {cls.label}
-                          </div>
-                          <div className="mt-0.5 font-mono tabular-nums text-sm font-bold">
-                            {cls.count}
-                          </div>
-                        </div>
-                      ))}
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-600">Terverifikasi</span>
+                      <span className="font-mono tabular-nums font-bold text-emerald-700">
+                        {diseaseSummary.verified} Kasus
+                      </span>
                     </div>
-
-                    <div className="space-y-1.5 text-xs pt-1">
-                      <div className="flex justify-between">
-                        <span className="text-slate-600">
-                          PE Selesai &amp; Rata-rata ABJ
-                        </span>
-                        <span className="font-mono tabular-nums font-semibold text-kemenkes-950">
-                          {activePkmItem.peDoneCount} dari {activePkmItem.totalKasus} (
-                          {activePkmItem.avgAbj > 0
-                            ? `${formatDecimalId(activePkmItem.avgAbj, 1)}%`
-                            : '-'}
-                          )
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-600">Menunggu Verifikasi</span>
+                      <span className="font-mono tabular-nums font-bold text-amber-700">
+                        {diseaseSummary.pending} Kasus
+                      </span>
+                    </div>
+                    {diseaseSummary.revision > 0 && (
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-600">Perlu Revisi</span>
+                        <span className="font-mono tabular-nums font-bold text-red-700">
+                          {diseaseSummary.revision} Kasus
                         </span>
                       </div>
-                      <div className="flex justify-between">
-                        <span className="text-slate-600">Koordinat Geografis</span>
-                        <span className="font-mono tabular-nums text-[11px] text-slate-700">
+                    )}
+                    {activePkmItem && (
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-600">Koordinat</span>
+                        <span className="font-mono tabular-nums text-slate-700">
                           {activePkmItem.lat.toFixed(3)}°, {activePkmItem.lon.toFixed(3)}°
                         </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Ringkasan Rincian Kasus DBD Tercatat (Tanpa Identitas Pasien) */}
-                  <div className="pt-2 border-t border-kemenkes-200 space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-bold text-kemenkes-900">
-                        Rincian Kasus DBD Tercatat
-                      </span>
-                      <span className="px-2 py-0.5 rounded-lg bg-kemenkes-800 text-white font-mono tabular-nums text-[11px] font-bold">
-                        {activePkmItem.cases.length} Tercatat
-                      </span>
-                    </div>
-
-                    {activePkmItem.cases.length > 0 ? (
-                      (() => {
-                        const verifiedCount = activePkmItem.cases.filter(
-                          (c) => c.verificationStatus === 'Terverifikasi'
-                        ).length;
-                        const pendingCount = activePkmItem.cases.filter(
-                          (c) => c.verificationStatus === 'Menunggu Verifikasi'
-                        ).length;
-                        const revisionCount = activePkmItem.cases.filter(
-                          (c) => c.verificationStatus === 'Perlu Revisi'
-                        ).length;
-                        return (
-                          <div className="space-y-2">
-                            <div className="grid grid-cols-3 gap-1.5">
-                              <div className="px-2.5 py-2 rounded-xl bg-white border border-amber-200 text-center">
-                                <div className="text-[10px] font-bold text-amber-800">
-                                  Dirawat
-                                </div>
-                                <div className="mt-0.5 font-mono tabular-nums text-sm font-bold text-slate-950">
-                                  {activePkmItem.dirawatCount}
-                                </div>
-                              </div>
-                              <div className="px-2.5 py-2 rounded-xl bg-white border border-emerald-200 text-center">
-                                <div className="text-[10px] font-bold text-emerald-800">
-                                  Sembuh
-                                </div>
-                                <div className="mt-0.5 font-mono tabular-nums text-sm font-bold text-slate-950">
-                                  {activePkmItem.sembuhCount}
-                                </div>
-                              </div>
-                              <div className="px-2.5 py-2 rounded-xl bg-white border border-red-200 text-center">
-                                <div className="text-[10px] font-bold text-red-700">
-                                  Meninggal
-                                </div>
-                                <div className="mt-0.5 font-mono tabular-nums text-sm font-bold text-red-700">
-                                  {activePkmItem.meninggalCount}
-                                </div>
-                              </div>
-                            </div>
-
-                            <div className="p-2.5 rounded-xl bg-white border border-kemenkes-200/80 space-y-1.5 text-[11px]">
-                              <div className="flex items-center justify-between">
-                                <span className="text-slate-600">Terverifikasi</span>
-                                <span className="font-mono tabular-nums font-bold text-emerald-700">
-                                  {verifiedCount} Kasus
-                                </span>
-                              </div>
-                              <div className="flex items-center justify-between">
-                                <span className="text-slate-600">Menunggu Verifikasi</span>
-                                <span className="font-mono tabular-nums font-bold text-amber-700">
-                                  {pendingCount} Kasus
-                                </span>
-                              </div>
-                              {revisionCount > 0 && (
-                                <div className="flex items-center justify-between">
-                                  <span className="text-slate-600">Perlu Revisi</span>
-                                  <span className="font-mono tabular-nums font-bold text-red-700">
-                                    {revisionCount} Kasus
-                                  </span>
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })()
-                    ) : (
-                      <div className="p-2.5 rounded-lg bg-white border border-kemenkes-200 text-[11px] text-slate-700">
-                        Belum ada laporan kasus DBD pada wilayah kerja Puskesmas ini.
                       </div>
                     )}
                   </div>
                 </div>
-              )}
+              </div>
 
-              {/* Daftar Cepat & Cari Puskesmas untuk Klik & Zoom */}
+              {/* Daftar Cepat & Cari Puskesmas (Klik untuk filter / Klik ulang untuk unklik) */}
               <div className="p-3.5 rounded-xl bg-white border border-kemenkes-200 space-y-2.5">
                 <div className="relative">
                   <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -774,14 +1078,15 @@ export function PublicDashboard3D({
                     className="w-full pl-8 pr-3 py-1.5 text-xs bg-kemenkes-50/60 border border-kemenkes-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-kemenkes-500"
                   />
                 </div>
-                <div className="max-h-44 overflow-y-auto space-y-1 pr-1">
+                <div className="max-h-56 overflow-y-auto space-y-1 pr-1">
                   {quickPuskesmasList.map((pkm) => {
                     const isActive = pkm.id === selectedPkmId;
                     return (
                       <button
                         key={pkm.id}
                         type="button"
-                        onClick={() => handleSelectAndZoomPkm(pkm.id)}
+                        aria-pressed={isActive}
+                        onClick={() => handleToggleSelectPkm(pkm.id)}
                         className={`w-full text-left px-2.5 py-2 rounded-lg border text-xs transition-colors flex items-center justify-between gap-2 ${
                           isActive
                             ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
@@ -993,120 +1298,126 @@ export function PublicDashboard3D({
             >
               <div>
                 <h3 className="font-display text-base font-bold text-kemenkes-950">
-                  Pie: Klasifikasi Klinis DBD
+                  Pie: Klasifikasi Kasus
                 </h3>
               </div>
 
-              <div className="mt-4 grid grid-cols-1 sm:grid-cols-12 gap-4 items-center">
-                <div className="sm:col-span-7 flex justify-center">
-                  <svg
-                    viewBox="0 0 320 230"
-                    className="w-full max-w-[320px] h-56"
-                    role="img"
-                    aria-label="Grafik Pie Distribusi Diagnosis DBD"
-                  >
-                    <ellipse
-                      cx="160"
-                      cy="142"
-                      rx="116"
-                      ry="64"
-                      fill="rgba(2, 45, 26, 0.14)"
-                    />
-
-                    {[16, 12, 8, 4].map((layerOffset) => (
-                      <g key={layerOffset}>
-                        {pieSlices.map((slice) => (
-                          <path
-                            key={`${slice.id}-${layerOffset}`}
-                            d={createExtrudedSidePath(
-                              160,
-                              104,
-                              112,
-                              62,
-                              layerOffset,
-                              slice.startAngle,
-                              slice.endAngle
-                            )}
-                            fill={slice.sideColor}
-                          />
-                        ))}
-                      </g>
-                    ))}
-
-                    {pieSlices.map((slice) => {
-                      const isHovered = hoveredSlice === slice.id;
-                      const midAngle = (slice.startAngle + slice.endAngle) / 2;
-                      const offsetRad = (midAngle * Math.PI) / 180;
-                      const dx = isHovered ? Math.cos(offsetRad) * 8 : 0;
-                      const dy = isHovered ? Math.sin(offsetRad) * 5 - 3 : 0;
-
-                      return (
-                        <g
-                          key={slice.id}
-                          transform={`translate(${dx}, ${dy})`}
-                          onMouseEnter={() => setHoveredSlice(slice.id)}
-                          onMouseLeave={() => setHoveredSlice(null)}
-                          className="cursor-pointer transition-transform duration-150"
-                        >
-                          <path
-                            d={createExtrudedSidePath(
-                              160,
-                              104,
-                              112,
-                              62,
-                              18,
-                              slice.startAngle,
-                              slice.endAngle
-                            )}
-                            fill={slice.sideColor}
-                          />
-                          <path
-                            d={createEllipticalSectorPath(
-                              160,
-                              104,
-                              112,
-                              62,
-                              slice.startAngle,
-                              slice.endAngle
-                            )}
-                            fill={slice.topColor}
-                            stroke="#ffffff"
-                            strokeWidth="1.5"
-                          />
-                        </g>
-                      );
-                    })}
-                  </svg>
-                </div>
-
-                <div className="sm:col-span-5 space-y-2.5">
-                  {pieSlices.map((slice) => (
-                    <div
-                      key={slice.id}
-                      onMouseEnter={() => setHoveredSlice(slice.id)}
-                      onMouseLeave={() => setHoveredSlice(null)}
-                      className={`p-2.5 rounded-xl border transition-colors cursor-pointer flex items-center justify-between gap-2 ${
-                        hoveredSlice === slice.id
-                          ? 'bg-kemenkes-50 border-kemenkes-400'
-                          : 'bg-white border-kemenkes-900/12'
-                      }`}
+              {pieSlices.length > 0 ? (
+                <div className="mt-4 grid grid-cols-1 sm:grid-cols-12 gap-4 items-center">
+                  <div className="sm:col-span-7 flex justify-center">
+                    <svg
+                      viewBox="0 0 320 230"
+                      className="w-full max-w-[320px] h-56"
+                      role="img"
+                      aria-label="Grafik Pie Distribusi Diagnosis DBD"
                     >
-                      <div className="flex items-center gap-2">
-                        <span
-                          className="w-3 h-3 rounded-xs shrink-0"
-                          style={{ backgroundColor: slice.topColor }}
-                        />
-                        <span className="text-xs font-bold text-kemenkes-950">
-                          {slice.label}
+                      <ellipse
+                        cx="160"
+                        cy="142"
+                        rx="116"
+                        ry="64"
+                        fill="rgba(2, 45, 26, 0.14)"
+                      />
+
+                      {[16, 12, 8, 4].map((layerOffset) => (
+                        <g key={layerOffset}>
+                          {pieSlices.map((slice) => (
+                            <path
+                              key={`${slice.id}-${layerOffset}`}
+                              d={createExtrudedSidePath(
+                                160,
+                                104,
+                                112,
+                                62,
+                                layerOffset,
+                                slice.startAngle,
+                                slice.endAngle
+                              )}
+                              fill={slice.sideColor}
+                            />
+                          ))}
+                        </g>
+                      ))}
+
+                      {pieSlices.map((slice) => {
+                        const isHovered = hoveredSlice === slice.id;
+                        const midAngle = (slice.startAngle + slice.endAngle) / 2;
+                        const offsetRad = (midAngle * Math.PI) / 180;
+                        const dx = isHovered ? Math.cos(offsetRad) * 8 : 0;
+                        const dy = isHovered ? Math.sin(offsetRad) * 5 - 3 : 0;
+
+                        return (
+                          <g
+                            key={slice.id}
+                            transform={`translate(${dx}, ${dy})`}
+                            onMouseEnter={() => setHoveredSlice(slice.id)}
+                            onMouseLeave={() => setHoveredSlice(null)}
+                            className="cursor-pointer transition-transform duration-150"
+                          >
+                            <path
+                              d={createExtrudedSidePath(
+                                160,
+                                104,
+                                112,
+                                62,
+                                18,
+                                slice.startAngle,
+                                slice.endAngle
+                              )}
+                              fill={slice.sideColor}
+                            />
+                            <path
+                              d={createEllipticalSectorPath(
+                                160,
+                                104,
+                                112,
+                                62,
+                                slice.startAngle,
+                                slice.endAngle
+                              )}
+                              fill={slice.topColor}
+                              stroke="#ffffff"
+                              strokeWidth="1.5"
+                            />
+                          </g>
+                        );
+                      })}
+                    </svg>
+                  </div>
+
+                  <div className="sm:col-span-5 space-y-2.5">
+                    {pieSlices.map((slice) => (
+                      <div
+                        key={slice.id}
+                        onMouseEnter={() => setHoveredSlice(slice.id)}
+                        onMouseLeave={() => setHoveredSlice(null)}
+                        className={`p-2.5 rounded-xl border transition-colors cursor-pointer flex items-center justify-between gap-2 ${
+                          hoveredSlice === slice.id
+                            ? 'bg-kemenkes-50 border-kemenkes-400'
+                            : 'bg-white border-kemenkes-900/12'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2">
+                          <span
+                            className="w-3 h-3 rounded-xs shrink-0"
+                            style={{ backgroundColor: slice.topColor }}
+                          />
+                          <span className="text-xs font-bold text-kemenkes-950">
+                            {slice.label}
+                          </span>
+                        </div>
+                        <span className="text-xs font-mono tabular-nums font-semibold text-slate-700">
+                          {slice.count} ({slice.pct}%)
                         </span>
                       </div>
-                      <span className="text-xs font-mono tabular-nums font-semibold text-slate-700">
-                        {slice.count} ({slice.pct}%)
-                      </span>
-                    </div>
-                  ))}
+                    ))}
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <div className="mt-4 p-8 rounded-xl border border-dashed border-kemenkes-200 bg-kemenkes-50/40 text-center text-xs text-slate-600">
+                  Belum ada data kasus tercatat.
+                </div>
+              )}
             </div>
           )}
 

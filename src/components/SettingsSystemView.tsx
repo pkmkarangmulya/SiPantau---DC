@@ -570,7 +570,7 @@ export function SettingsSystemView({
     { id: 'hero', label: 'Banner Hero', icon: LayoutTemplate },
     { id: 'partner_logos', label: 'Setting Logo Partner', icon: ImageIcon },
     { id: 'radial', label: 'Box Radial', icon: Orbit },
-    { id: 'standar', label: 'Standar DBD', icon: Activity },
+    { id: 'standar', label: 'Standar Program', icon: Activity },
     { id: 'program', label: 'Program & Kegiatan', icon: Calendar },
     { id: 'berita', label: 'Berita & Informasi', icon: Newspaper },
   ];
@@ -2417,7 +2417,7 @@ export function SettingsSystemView({
                 <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
                   {(
                     [
-                      { key: 'standar', title: 'Menu Radial 1 (Standar DBD)' },
+                      { key: 'standar', title: 'Menu Radial 1 (Standar Program)' },
                       { key: 'dasboard', title: 'Menu Radial 2 (Dasboard)' },
                       { key: 'program', title: 'Menu Radial 3 (Program)' },
                       { key: 'berita', title: 'Menu Radial 4 (Berita)' },
@@ -2473,13 +2473,13 @@ export function SettingsSystemView({
             </div>
           )}
 
-          {/* 3C: Setting Standar DBD + Live Preview */}
+          {/* 3C: Setting Standar Program + Live Preview */}
           {homeSection === 'standar' && (
             <div className="space-y-5">
               <div className="glass-panel rounded-2xl p-5 space-y-3">
                 <div className="flex items-center gap-1.5 text-xs font-bold text-kemenkes-900">
                   <Eye className="w-4 h-4 text-kemenkes-700" />
-                  <span>Live Preview Bagian Standar DBD</span>
+                  <span>Live Preview Bagian Standar Program</span>
                 </div>
                 <div className="p-4 rounded-2xl bg-white border border-slate-200 space-y-3">
                   <div>
@@ -2515,7 +2515,7 @@ export function SettingsSystemView({
                 <div className="grid grid-cols-1 gap-3">
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Judul Bagian Standar DBD
+                      Judul Bagian Standar Program
                     </label>
                     <input
                       type="text"
@@ -2531,7 +2531,7 @@ export function SettingsSystemView({
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Subjudul Deskripsi Standar DBD
+                      Subjudul Deskripsi Standar Program
                     </label>
                     <textarea
                       rows={2}

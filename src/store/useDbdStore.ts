@@ -5,18 +5,24 @@ import {
   deleteCaseFromFirestore,
   deleteKelurahanFromFirestore,
   deleteMediaFromFirestore,
+  deleteOfficerAccountAndInviteFromFirestore,
   deletePortalLogoFromFirestore,
   deletePuskesmasFromFirestore,
-  persistAppSettingsDebounced,
+  fetchPublicBootstrapData,
+  persistAppSettingsNow,
+  persistCaseMonitoringToFirestore,
   persistCaseToFirestore,
+  persistKabupatenToFirestore,
   persistKecamatanToFirestore,
   persistKelurahanToFirestore,
   persistMediaToFirestore,
+  persistOfficerAccountAndInviteToFirestore,
   persistPortalLogoToFirestore,
   persistPuskesmasToFirestore,
   persistUserProfileToFirestore,
   ResolvedFirebaseSession,
   resolveOrBootstrapFirebaseUser,
+  seedInitialFirestoreIfNeeded,
   signInWithGoogleAccount,
   signOutFirebase,
   subscribeToFirestoreCollections,
@@ -135,6 +141,7 @@ interface PersistedState {
   currentUserId: string | null;
   adminPortalRole: UserRole;
   adminPuskesmasId: string;
+  cloudAuthoritative?: boolean;
 }
 
 function loadInitialState(): PersistedState {
@@ -151,36 +158,46 @@ function loadInitialState(): PersistedState {
         Array.isArray(parsed.accounts) &&
         Array.isArray(parsed.mediaItems)
       ) {
-        const kelurahanToUse =
-          parsed.kelurahan.length >= INITIAL_KELURAHAN.length
+        const isCloudAuth = Boolean(parsed.cloudAuthoritative);
+        const kelurahanToUse = isCloudAuth
+          ? parsed.kelurahan
+          : parsed.kelurahan.length >= INITIAL_KELURAHAN.length
             ? parsed.kelurahan
             : INITIAL_KELURAHAN;
-        const kecamatanToUse =
-          parsed.kecamatan.length >= INITIAL_KECAMATAN.length
+        const kecamatanToUse = isCloudAuth
+          ? parsed.kecamatan
+          : parsed.kecamatan.length >= INITIAL_KECAMATAN.length
             ? parsed.kecamatan
             : INITIAL_KECAMATAN;
 
-        const rawPuskesmas =
-          parsed.puskesmas.length > 0 ? parsed.puskesmas : INITIAL_PUSKESMAS;
-        const missingRsUnits = INITIAL_PUSKESMAS.filter(
-          (seedItem) =>
-            seedItem.facilityType === 'rs_klinik' &&
-            !rawPuskesmas.some(
-              (existing) =>
-                existing.id === seedItem.id ||
-                existing.name.toLowerCase() === seedItem.name.toLowerCase()
-            )
-        );
+        const rawPuskesmas = isCloudAuth
+          ? parsed.puskesmas
+          : parsed.puskesmas.length > 0
+            ? parsed.puskesmas
+            : INITIAL_PUSKESMAS;
+        const missingRsUnits = isCloudAuth
+          ? []
+          : INITIAL_PUSKESMAS.filter(
+              (seedItem) =>
+                seedItem.facilityType === 'rs_klinik' &&
+                !rawPuskesmas.some(
+                  (existing) =>
+                    existing.id === seedItem.id ||
+                    existing.name.toLowerCase() === seedItem.name.toLowerCase()
+                )
+            );
         const mergedPuskesmas =
           missingRsUnits.length > 0
             ? [...rawPuskesmas, ...missingRsUnits]
             : rawPuskesmas;
 
-        const missingRsAccounts = INITIAL_ACCOUNTS.filter(
-          (seedAcc) =>
-            seedAcc.role === 'rumah_sakit' &&
-            !parsed.accounts!.some((existing) => existing.id === seedAcc.id)
-        );
+        const missingRsAccounts = isCloudAuth
+          ? []
+          : INITIAL_ACCOUNTS.filter(
+              (seedAcc) =>
+                seedAcc.role === 'rumah_sakit' &&
+                !parsed.accounts!.some((existing) => existing.id === seedAcc.id)
+            );
         const mergedAccounts =
           missingRsAccounts.length > 0
             ? [...parsed.accounts, ...missingRsAccounts]
@@ -205,6 +222,7 @@ function loadInitialState(): PersistedState {
           currentUserId: parsed.currentUserId ?? null,
           adminPortalRole: parsed.adminPortalRole ?? 'dinkes',
           adminPuskesmasId: parsed.adminPuskesmasId ?? DEFAULT_ADMIN_PUSKESMAS_ID,
+          cloudAuthoritative: isCloudAuth,
         };
       }
     }
@@ -305,9 +323,11 @@ export function useDbdStore() {
   const [authReady, setAuthReady] = useState(false);
   const [firebaseSession, setFirebaseSession] =
     useState<ResolvedFirebaseSession | null>(null);
+  const [cloudSynced, setCloudSynced] = useState(false);
   const [firebaseError, setFirebaseError] = useState<Error | null>(null);
   const stateRef = useRef(state);
   stateRef.current = state;
+  const seedAttemptedForUidRef = useRef<string | null>(null);
 
   if (firebaseError) {
     throw firebaseError;
@@ -335,6 +355,58 @@ export function useDbdStore() {
     applyTypographySettingsToDom(state.systemSettings.typographySettings);
   }, [state.systemSettings.typographySettings]);
 
+  // Public One-Time Cloud Bootstrap (hydrates Hero, Brand, Logo, Theme, Media, Wilayah, Faskes, De-identified Cases)
+  useEffect(() => {
+    let active = true;
+    fetchPublicBootstrapData()
+      .then((boot) => {
+        if (!active) return;
+        if (boot.cloudInitialized) {
+          setCloudSynced(true);
+        }
+        setState((prev) => {
+          const isSignedIn = Boolean(auth.currentUser);
+          const nextCases =
+            !isSignedIn && boot.publicCases !== undefined
+              ? boot.publicCases
+              : prev.cases;
+          return {
+            ...prev,
+            cases: nextCases,
+            kabupatenKota:
+              boot.kabupatenKota && boot.kabupatenKota.length > 0
+                ? boot.kabupatenKota
+                : prev.kabupatenKota,
+            kecamatan:
+              boot.kecamatan && boot.kecamatan.length > 0
+                ? boot.kecamatan
+                : prev.kecamatan,
+            kelurahan:
+              boot.kelurahan !== undefined && (boot.cloudInitialized || boot.kelurahan.length > 0)
+                ? boot.kelurahan
+                : prev.kelurahan,
+            puskesmas:
+              boot.puskesmas !== undefined && (boot.cloudInitialized || boot.puskesmas.length > 0)
+                ? boot.puskesmas
+                : prev.puskesmas,
+            mediaItems:
+              boot.mediaItems !== undefined ? boot.mediaItems : prev.mediaItems,
+            systemSettings: boot.systemSettings ?? prev.systemSettings,
+            portalLogos:
+              boot.portalLogos !== undefined ? boot.portalLogos : prev.portalLogos,
+            cloudAuthoritative: boot.cloudInitialized || prev.cloudAuthoritative,
+          };
+        });
+      })
+      .catch(() => {
+        // Offline or unreachable network falls back cleanly
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
   // Auth Readiness Gate: resolve Firebase user before activating Firestore listeners
   useEffect(() => {
     let active = true;
@@ -343,6 +415,7 @@ export function useDbdStore() {
       if (!fbUser || !fbUser.emailVerified) {
         setFirebaseSession(null);
         setAuthReady(true);
+        seedAttemptedForUidRef.current = null;
         return;
       }
 
@@ -397,53 +470,122 @@ export function useDbdStore() {
     };
   }, []);
 
+  // First-time Admin Auto-Seed when Cloud Firestore has not been initialized yet
+  useEffect(() => {
+    if (!authReady || !firebaseSession?.isAdmin) return;
+    if (seedAttemptedForUidRef.current === firebaseSession.firebaseUser.uid) return;
+    seedAttemptedForUidRef.current = firebaseSession.firebaseUser.uid;
+
+    const snapshot = stateRef.current;
+    void seedInitialFirestoreIfNeeded(
+      firebaseSession,
+      {
+        cases: snapshot.cases,
+        kabupatenKota: snapshot.kabupatenKota,
+        kecamatan: snapshot.kecamatan,
+        puskesmas: snapshot.puskesmas,
+        kelurahan: snapshot.kelurahan,
+        mediaItems: snapshot.mediaItems,
+        accounts: snapshot.accounts,
+        portalLogos: snapshot.portalLogos,
+        systemSettings: snapshot.systemSettings,
+      },
+      false
+    )
+      .then((didSeed) => {
+        if (didSeed) {
+          setCloudSynced(true);
+          setState((prev) => ({ ...prev, cloudAuthoritative: true }));
+        }
+      })
+      .catch((err) => {
+        setFirebaseError(err instanceof Error ? err : new Error(String(err)));
+      });
+  }, [authReady, firebaseSession]);
+
   // Firestore Real-Time Listeners (ONLY when authReady && verified firebaseSession)
   useEffect(() => {
     if (!authReady || !firebaseSession) return;
     const unsub = subscribeToFirestoreCollections(firebaseSession, {
+      onCloudInitialized: (initialized) => {
+        if (initialized) {
+          setCloudSynced(true);
+          setState((prev) =>
+            prev.cloudAuthoritative ? prev : { ...prev, cloudAuthoritative: true }
+          );
+        }
+      },
       onCases: (cloudCases) => {
         setState((prev) => ({
           ...prev,
-          cases: mergeRecordsById(prev.cases, cloudCases, true),
+          cases: cloudCases,
+          cloudAuthoritative: true,
+        }));
+      },
+      onKabupaten: (cloudKab) => {
+        setState((prev) => ({
+          ...prev,
+          kabupatenKota: cloudKab,
+          cloudAuthoritative: true,
         }));
       },
       onPuskesmas: (cloudPuskesmas) => {
         setState((prev) => ({
           ...prev,
-          puskesmas: mergeRecordsById(prev.puskesmas, cloudPuskesmas, false),
+          puskesmas: firebaseSession.isAdmin
+            ? cloudPuskesmas
+            : mergeRecordsById(prev.puskesmas, cloudPuskesmas, false),
+          cloudAuthoritative: true,
         }));
       },
       onKecamatan: (cloudKec) => {
         setState((prev) => ({
           ...prev,
-          kecamatan: mergeRecordsById(prev.kecamatan, cloudKec, false),
+          kecamatan: cloudKec,
+          cloudAuthoritative: true,
         }));
       },
       onKelurahan: (cloudKel) => {
         setState((prev) => ({
           ...prev,
-          kelurahan: mergeRecordsById(prev.kelurahan, cloudKel, false),
+          kelurahan: cloudKel,
+          cloudAuthoritative: true,
         }));
       },
       onMedia: (cloudMedia) => {
         setState((prev) => ({
           ...prev,
-          mediaItems: mergeRecordsById(prev.mediaItems, cloudMedia, true),
+          mediaItems: cloudMedia,
+          cloudAuthoritative: true,
         }));
+      },
+      onOfficerAccounts: (cloudAccounts) => {
+        setState((prev) => {
+          const selfAcc = prev.accounts.find(
+            (a) => a.id === firebaseSession.firebaseUser.uid
+          );
+          const filteredCloud = cloudAccounts.filter(
+            (a) => a.id !== firebaseSession.firebaseUser.uid
+          );
+          return {
+            ...prev,
+            accounts: selfAcc ? [selfAcc, ...filteredCloud] : filteredCloud,
+            cloudAuthoritative: true,
+          };
+        });
       },
       onSystemSettings: (cloudSettings) => {
         setState((prev) => ({
           ...prev,
           systemSettings: cloudSettings,
+          cloudAuthoritative: true,
         }));
       },
-      onPortalLogos: (logoPatch) => {
+      onPortalLogos: (logos) => {
         setState((prev) => ({
           ...prev,
-          portalLogos: {
-            ...prev.portalLogos,
-            ...logoPatch,
-          },
+          portalLogos: logos,
+          cloudAuthoritative: true,
         }));
       },
       onError: (err) => {
@@ -616,6 +758,21 @@ export function useDbdStore() {
             : 'Gagal masuk menggunakan akun Google.';
         if (msg.includes('popup-closed-by-user')) {
           return { ok: false, error: 'Jendela login Google ditutup sebelum selesai.' };
+        }
+        if (msg.includes('auth/unauthorized-domain')) {
+          const host =
+            typeof window !== 'undefined' ? window.location.hostname : 'domain ini';
+          return {
+            ok: false,
+            error: `Domain "${host}" belum didaftarkan di Firebase Authentication → Settings → Authorized domains.`,
+          };
+        }
+        if (msg.includes('auth/popup-blocked')) {
+          return {
+            ok: false,
+            error:
+              'Browser memblokir jendela login Google. Izinkan pop-up untuk situs ini lalu coba lagi.',
+          };
         }
         return { ok: false, error: msg };
       }
@@ -1054,18 +1211,30 @@ export function useDbdStore() {
         ...prev,
         cases: prev.cases.map((item) => (item.id === caseId ? updatedItem : item)),
       }));
+      const hasReferral = Boolean(
+        extraPayload?.referralType &&
+          extraPayload.referralType !== 'none' &&
+          extraPayload.targetFacilityName
+      );
       if (firebaseSession) {
-        const relatedPkm = stateRef.current.puskesmas.find(
-          (p) => p.id === updatedItem.puskesmasId
-        );
-        runFirestoreWrite(
-          persistCaseToFirestore(
-            updatedItem,
-            firebaseSession.isAdmin,
-            false,
-            relatedPkm
-          )
-        );
+        const canFullWrite =
+          firebaseSession.isAdmin ||
+          existingItem.verificationStatus !== 'Terverifikasi';
+        if (hasReferral && canFullWrite) {
+          const relatedPkm = stateRef.current.puskesmas.find(
+            (p) => p.id === updatedItem.puskesmasId
+          );
+          runFirestoreWrite(
+            persistCaseToFirestore(
+              updatedItem,
+              firebaseSession.isAdmin,
+              false,
+              relatedPkm
+            )
+          );
+        } else {
+          runFirestoreWrite(persistCaseMonitoringToFirestore(updatedItem));
+        }
       }
       return { ok: true };
     },
@@ -1106,17 +1275,7 @@ export function useDbdStore() {
         cases: prev.cases.map((item) => (item.id === caseId ? updatedItem : item)),
       }));
       if (firebaseSession) {
-        const relatedPkm = stateRef.current.puskesmas.find(
-          (p) => p.id === updatedItem.puskesmasId
-        );
-        runFirestoreWrite(
-          persistCaseToFirestore(
-            updatedItem,
-            firebaseSession.isAdmin,
-            false,
-            relatedPkm
-          )
-        );
+        runFirestoreWrite(persistCaseMonitoringToFirestore(updatedItem));
       }
       return { ok: true };
     },
@@ -1159,17 +1318,52 @@ export function useDbdStore() {
     [currentUser, firebaseSession, runFirestoreWrite]
   );
 
+  const persistChangedParentsToFirestore = useCallback(
+    (
+      prevKec: Kecamatan[],
+      nextKec: Kecamatan[],
+      prevKab: KabupatenKota[],
+      nextKab: KabupatenKota[]
+    ) => {
+      if (!firebaseSession?.isAdmin) return;
+      nextKec.forEach((kec) => {
+        const old = prevKec.find((p) => p.id === kec.id);
+        if (!old || old.population !== kec.population) {
+          runFirestoreWrite(persistKecamatanToFirestore(kec, false));
+        }
+      });
+      nextKab.forEach((kab) => {
+        const old = prevKab.find((p) => p.id === kab.id);
+        if (!old || old.population !== kab.population) {
+          runFirestoreWrite(persistKabupatenToFirestore(kab, false));
+        }
+      });
+    },
+    [firebaseSession, runFirestoreWrite]
+  );
+
   const updateKabupatenPopulation = useCallback(
     (kabupatenKotaId: string, population: number) => {
       if (!currentUser || currentUser.role !== 'dinkes') return;
+      const existingKab = stateRef.current.kabupatenKota.find(
+        (k) => k.id === kabupatenKotaId
+      );
+      if (!existingKab) return;
+      const updatedKab: KabupatenKota = {
+        ...existingKab,
+        population: Math.max(0, Number(population) || 0),
+      };
       setState((prev) => ({
         ...prev,
         kabupatenKota: prev.kabupatenKota.map((k) =>
-          k.id === kabupatenKotaId ? { ...k, population: Math.max(0, population) } : k
+          k.id === kabupatenKotaId ? updatedKab : k
         ),
       }));
+      if (firebaseSession?.isAdmin) {
+        runFirestoreWrite(persistKabupatenToFirestore(updatedKab, false));
+      }
     },
-    [currentUser]
+    [currentUser, firebaseSession, runFirestoreWrite]
   );
 
   const updateKecamatanPopulation = useCallback(
@@ -1209,27 +1403,32 @@ export function useDbdStore() {
         population: nextPop,
         sasaran: nextPop > 0 ? existingKel.sasaran ?? 0 : 0,
       };
-      setState((prev) => {
-        const nextKelList = prev.kelurahan.map((k) =>
-          k.id === kelurahanId ? updatedKel : k
-        );
-        const parents = syncParentPopulations(
-          prev.kecamatan,
-          prev.kabupatenKota,
-          nextKelList
-        );
-        return {
-          ...prev,
-          kelurahan: nextKelList,
-          kecamatan: parents.kecamatan,
-          kabupatenKota: parents.kabupatenKota,
-        };
-      });
+      const prevSnapshot = stateRef.current;
+      const nextKelList = prevSnapshot.kelurahan.map((k) =>
+        k.id === kelurahanId ? updatedKel : k
+      );
+      const parents = syncParentPopulations(
+        prevSnapshot.kecamatan,
+        prevSnapshot.kabupatenKota,
+        nextKelList
+      );
+      setState((prev) => ({
+        ...prev,
+        kelurahan: nextKelList,
+        kecamatan: parents.kecamatan,
+        kabupatenKota: parents.kabupatenKota,
+      }));
       if (firebaseSession?.isAdmin) {
         runFirestoreWrite(persistKelurahanToFirestore(updatedKel, true, false));
+        persistChangedParentsToFirestore(
+          prevSnapshot.kecamatan,
+          parents.kecamatan,
+          prevSnapshot.kabupatenKota,
+          parents.kabupatenKota
+        );
       }
     },
-    [currentUser, firebaseSession, runFirestoreWrite]
+    [currentUser, firebaseSession, runFirestoreWrite, persistChangedParentsToFirestore]
   );
 
   const addKecamatan = useCallback(
@@ -1334,22 +1533,27 @@ export function useDbdStore() {
         population: cleanPop,
         sasaran: cleanSasaran,
       };
-      setState((prev) => {
-        const nextKelList = [...prev.kelurahan, newKel];
-        const parents = syncParentPopulations(
-          prev.kecamatan,
-          prev.kabupatenKota,
-          nextKelList
-        );
-        return {
-          ...prev,
-          kelurahan: nextKelList,
-          kecamatan: parents.kecamatan,
-          kabupatenKota: parents.kabupatenKota,
-        };
-      });
+      const prevSnapshot = stateRef.current;
+      const nextKelList = [...prevSnapshot.kelurahan, newKel];
+      const parents = syncParentPopulations(
+        prevSnapshot.kecamatan,
+        prevSnapshot.kabupatenKota,
+        nextKelList
+      );
+      setState((prev) => ({
+        ...prev,
+        kelurahan: nextKelList,
+        kecamatan: parents.kecamatan,
+        kabupatenKota: parents.kabupatenKota,
+      }));
       if (firebaseSession?.isAdmin) {
         runFirestoreWrite(persistKelurahanToFirestore(newKel, true, true));
+        persistChangedParentsToFirestore(
+          prevSnapshot.kecamatan,
+          parents.kecamatan,
+          prevSnapshot.kabupatenKota,
+          parents.kabupatenKota
+        );
       }
       return { ok: true, created: newKel };
     },
@@ -1359,6 +1563,7 @@ export function useDbdStore() {
       state.kecamatan,
       firebaseSession,
       runFirestoreWrite,
+      persistChangedParentsToFirestore,
     ]
   );
 
@@ -1415,28 +1620,40 @@ export function useDbdStore() {
         population: nextPop,
         sasaran: nextSasaran,
       };
-      setState((prev) => {
-        const nextKelList = prev.kelurahan.map((k) =>
-          k.id === kelurahanId ? updatedKel : k
-        );
-        const parents = syncParentPopulations(
-          prev.kecamatan,
-          prev.kabupatenKota,
-          nextKelList
-        );
-        return {
-          ...prev,
-          kelurahan: nextKelList,
-          kecamatan: parents.kecamatan,
-          kabupatenKota: parents.kabupatenKota,
-        };
-      });
+      const prevSnapshot = stateRef.current;
+      const nextKelList = prevSnapshot.kelurahan.map((k) =>
+        k.id === kelurahanId ? updatedKel : k
+      );
+      const parents = syncParentPopulations(
+        prevSnapshot.kecamatan,
+        prevSnapshot.kabupatenKota,
+        nextKelList
+      );
+      setState((prev) => ({
+        ...prev,
+        kelurahan: nextKelList,
+        kecamatan: parents.kecamatan,
+        kabupatenKota: parents.kabupatenKota,
+      }));
       if (firebaseSession?.isAdmin) {
         runFirestoreWrite(persistKelurahanToFirestore(updatedKel, true, false));
+        persistChangedParentsToFirestore(
+          prevSnapshot.kecamatan,
+          parents.kecamatan,
+          prevSnapshot.kabupatenKota,
+          parents.kabupatenKota
+        );
       }
       return { ok: true };
     },
-    [currentUser, state.kelurahan, state.kecamatan, firebaseSession, runFirestoreWrite]
+    [
+      currentUser,
+      state.kelurahan,
+      state.kecamatan,
+      firebaseSession,
+      runFirestoreWrite,
+      persistChangedParentsToFirestore,
+    ]
   );
 
   const deleteKelurahan = useCallback(
@@ -1452,26 +1669,37 @@ export function useDbdStore() {
             'Desa/Kelurahan ini memiliki riwayat laporan kasus DBD dan tidak dapat dihapus.',
         };
       }
-      setState((prev) => {
-        const nextKelList = prev.kelurahan.filter((k) => k.id !== kelurahanId);
-        const parents = syncParentPopulations(
-          prev.kecamatan,
-          prev.kabupatenKota,
-          nextKelList
-        );
-        return {
-          ...prev,
-          kelurahan: nextKelList,
-          kecamatan: parents.kecamatan,
-          kabupatenKota: parents.kabupatenKota,
-        };
-      });
+      const prevSnapshot = stateRef.current;
+      const nextKelList = prevSnapshot.kelurahan.filter((k) => k.id !== kelurahanId);
+      const parents = syncParentPopulations(
+        prevSnapshot.kecamatan,
+        prevSnapshot.kabupatenKota,
+        nextKelList
+      );
+      setState((prev) => ({
+        ...prev,
+        kelurahan: nextKelList,
+        kecamatan: parents.kecamatan,
+        kabupatenKota: parents.kabupatenKota,
+      }));
       if (firebaseSession?.isAdmin) {
         runFirestoreWrite(deleteKelurahanFromFirestore(kelurahanId));
+        persistChangedParentsToFirestore(
+          prevSnapshot.kecamatan,
+          parents.kecamatan,
+          prevSnapshot.kabupatenKota,
+          parents.kabupatenKota
+        );
       }
       return { ok: true };
     },
-    [currentUser, state.cases, firebaseSession, runFirestoreWrite]
+    [
+      currentUser,
+      state.cases,
+      firebaseSession,
+      runFirestoreWrite,
+      persistChangedParentsToFirestore,
+    ]
   );
 
   const assignPuskesmasWilayah = useCallback(
@@ -1843,9 +2071,14 @@ export function useDbdStore() {
         ...prev,
         accounts: [...prev.accounts, newAcc],
       }));
+      if (firebaseSession?.isAdmin) {
+        runFirestoreWrite(
+          persistOfficerAccountAndInviteToFirestore(newAcc, undefined, true)
+        );
+      }
       return { ok: true };
     },
-    [currentUser, state.accounts]
+    [currentUser, state.accounts, firebaseSession, runFirestoreWrite]
   );
 
   const updateOfficerAccount = useCallback(
@@ -1932,9 +2165,14 @@ export function useDbdStore() {
         ...prev,
         accounts: prev.accounts.map((a) => (a.id === accountId ? updated : a)),
       }));
+      if (firebaseSession?.isAdmin) {
+        runFirestoreWrite(
+          persistOfficerAccountAndInviteToFirestore(updated, existing.email, false)
+        );
+      }
       return { ok: true };
     },
-    [currentUser]
+    [currentUser, firebaseSession, runFirestoreWrite]
   );
 
   const deleteOfficerAccounts = useCallback(
@@ -1962,10 +2200,10 @@ export function useDbdStore() {
             : 'Pilih minimal satu akun untuk dihapus.',
         };
       }
-      const deletableCount = stateRef.current.accounts.filter((a) =>
+      const accountsToDelete = stateRef.current.accounts.filter((a) =>
         targetIds.has(a.id)
-      ).length;
-      if (deletableCount === 0) {
+      );
+      if (accountsToDelete.length === 0) {
         return {
           ok: false,
           deletedCount: 0,
@@ -1976,9 +2214,12 @@ export function useDbdStore() {
         ...prev,
         accounts: prev.accounts.filter((a) => !targetIds.has(a.id)),
       }));
-      return { ok: true, deletedCount: deletableCount };
+      if (firebaseSession?.isAdmin) {
+        runFirestoreWrite(deleteOfficerAccountAndInviteFromFirestore(accountsToDelete));
+      }
+      return { ok: true, deletedCount: accountsToDelete.length };
     },
-    [currentUser, rawUser?.id]
+    [currentUser, rawUser?.id, firebaseSession, runFirestoreWrite]
   );
 
   const addPuskesmas = useCallback(
@@ -2042,7 +2283,7 @@ export function useDbdStore() {
         ...prev,
         puskesmas: [...prev.puskesmas, newPkm],
       }));
-      if (firebaseSession?.isAdmin) {
+      if (firebaseSession && (firebaseSession.isAdmin || newPkm.facilityType === 'rs_klinik')) {
         runFirestoreWrite(persistPuskesmasToFirestore(newPkm, true));
       }
       return { ok: true, created: newPkm };
@@ -2387,12 +2628,13 @@ export function useDbdStore() {
 
   const applyLogoToAllPuskesmas = useCallback(
     (imageUrl: string) => {
+      const prevLogos = stateRef.current.portalLogos;
+      const pkmOnlyIds = new Set(
+        stateRef.current.puskesmas
+          .filter((p) => p.facilityType !== 'rs_klinik')
+          .map((p) => p.id)
+      );
       setState((prev) => {
-        const pkmOnlyIds = new Set(
-          prev.puskesmas
-            .filter((p) => p.facilityType !== 'rs_klinik')
-            .map((p) => p.id)
-        );
         const nextLogos: Record<string, string> = {};
         Object.entries(prev.portalLogos).forEach(([k, v]) => {
           if (k !== 'puskesmas-default' && !pkmOnlyIds.has(k) && v) {
@@ -2408,6 +2650,11 @@ export function useDbdStore() {
         };
       });
       if (firebaseSession?.isAdmin) {
+        Object.keys(prevLogos).forEach((k) => {
+          if (pkmOnlyIds.has(k)) {
+            runFirestoreWrite(deletePortalLogoFromFirestore(k));
+          }
+        });
         runFirestoreWrite(
           imageUrl
             ? persistPortalLogoToFirestore('puskesmas-default', imageUrl)
@@ -2420,12 +2667,13 @@ export function useDbdStore() {
 
   const applyLogoToAllRs = useCallback(
     (imageUrl: string) => {
+      const prevLogos = stateRef.current.portalLogos;
+      const rsOnlyIds = new Set(
+        stateRef.current.puskesmas
+          .filter((p) => p.facilityType === 'rs_klinik')
+          .map((p) => p.id)
+      );
       setState((prev) => {
-        const rsOnlyIds = new Set(
-          prev.puskesmas
-            .filter((p) => p.facilityType === 'rs_klinik')
-            .map((p) => p.id)
-        );
         const nextLogos: Record<string, string> = {};
         Object.entries(prev.portalLogos).forEach(([k, v]) => {
           if (k !== 'rs-default' && !rsOnlyIds.has(k) && v) {
@@ -2441,6 +2689,11 @@ export function useDbdStore() {
         };
       });
       if (firebaseSession?.isAdmin) {
+        Object.keys(prevLogos).forEach((k) => {
+          if (rsOnlyIds.has(k)) {
+            runFirestoreWrite(deletePortalLogoFromFirestore(k));
+          }
+        });
         runFirestoreWrite(
           imageUrl
             ? persistPortalLogoToFirestore('rs-default', imageUrl)
@@ -2482,10 +2735,10 @@ export function useDbdStore() {
         systemSettings: updater(prev.systemSettings),
       }));
       if (firebaseSession?.isAdmin) {
-        persistAppSettingsDebounced(next);
+        runFirestoreWrite(persistAppSettingsNow(next));
       }
     },
-    [firebaseSession]
+    [firebaseSession, runFirestoreWrite]
   );
 
   const updateThemePreset = useCallback(
@@ -2641,6 +2894,7 @@ export function useDbdStore() {
   }, [commitSystemSettings]);
 
   const resetDemoData = useCallback(() => {
+    const snap = stateRef.current;
     setState((prev) => ({
       cases: INITIAL_CASES,
       kabupatenKota: INITIAL_KABUPATEN_KOTA,
@@ -2654,8 +2908,28 @@ export function useDbdStore() {
       currentUserId: prev.currentUserId,
       adminPortalRole: 'dinkes',
       adminPuskesmasId: DEFAULT_ADMIN_PUSKESMAS_ID,
+      cloudAuthoritative: prev.cloudAuthoritative,
     }));
-  }, []);
+    if (firebaseSession?.isAdmin) {
+      runFirestoreWrite(
+        seedInitialFirestoreIfNeeded(
+          firebaseSession,
+          {
+            cases: INITIAL_CASES,
+            kabupatenKota: INITIAL_KABUPATEN_KOTA,
+            kecamatan: INITIAL_KECAMATAN,
+            puskesmas: INITIAL_PUSKESMAS,
+            kelurahan: INITIAL_KELURAHAN,
+            accounts: INITIAL_ACCOUNTS,
+            mediaItems: INITIAL_MEDIA_CONTENT,
+            portalLogos: snap.portalLogos,
+            systemSettings: snap.systemSettings,
+          },
+          true
+        ).then(() => undefined)
+      );
+    }
+  }, [firebaseSession, runFirestoreWrite]);
 
   return {
     currentUser,
@@ -2670,6 +2944,7 @@ export function useDbdStore() {
     portalLogos: state.portalLogos,
     systemSettings: state.systemSettings,
     firebaseConnected: Boolean(firebaseSession),
+    cloudSynced,
     authReady,
     login,
     loginWithGoogle,

@@ -3,14 +3,15 @@
 ## 1. Data Invariants
 
 1. **Email-Verified Identity & No Self-Escalation**:
-   - Every read/write requires `request.auth != null && request.auth.token.email_verified == true`.
-   - Regular users cannot create or update `/users/{userId}` with `role == 'dinkes'` or modify `/admins/{userId}`.
+   - All authenticated writes and PII reads require `request.auth != null && request.auth.token.email_verified == true`.
+   - Regular users cannot create or update `/users/{userId}` with `role == 'dinkes'` or modify `/admins/{userId}` or `/officer_accounts/{accountId}`.
    - Only the bootstrapped Dinkes administrator (`rizkinurul71@gmail.com`, verified) or existing `/admins/{uid}` documents hold `isAdmin()`.
-2. **PII Isolation**:
-   - User PII (`email`, `nip`, `phone`) is stored strictly in `/users/{userId}/private/{docId}` and readable/writable only by `isOwner(userId)` or `isAdmin()`.
-   - Patient PII in `/cases/{caseId}` (`nik`, `namaPasien`, `alamat`, `rtRw`) is readable/listable ONLY by `isAdmin()` or verified Puskesmas officers whose assigned `puskesmasId` matches `resource.data.puskesmasId`.
+2. **PII Isolation & Public Beranda Safety**:
+   - User PII (`email`, `nip`, `phone`) is stored strictly in `/users/{userId}/private/{docId}` and readable/writable only by `isOwner(userId)` or `isAdmin()`. Officer directory `/officer_accounts` is `isAdmin()` only; `/account_invites/{inviteId}` `get` is strictly `isAdmin()` or matching verified email (`existing().email == request.auth.token.email`).
+   - Patient PII in `/cases/{caseId}` (`nik`, `namaPasien`, `alamat`, `rtRw`, PE contacts) is readable/listable ONLY by `isAdmin()` or verified Puskesmas/RS officers matched by facility/reporter.
+   - Public Beranda reads de-identified summaries from `/public_cases/{caseId}` (zero PII fields), `/app_settings/global`, `/portal_logos`, `/media_items`, `/kabupaten_kota`, `/wilayah_kecamatan`, `/wilayah_kelurahan`, `/puskesmas`, and `/sync_manifest/state`.
 3. **Referential & Temporal Integrity**:
-   - On `/cases/{caseId}` create, `reportedByUserId == request.auth.uid`, `createdAt == request.time`, `updatedAt == request.time`, and referenced `/puskesmas/{puskesmasId}` must exist.
+   - On `/cases/{caseId}` and `/public_cases/{caseId}` create, `reportedByUserId == request.auth.uid`, `createdAt == request.time`, `updatedAt == request.time`, and referenced `/puskesmas/{puskesmasId}` must exist.
    - Non-admin case updates are locked once `verificationStatus == 'Terverifikasi'` (Terminal State Locking) and cannot mutate `reportedByUserId`, `createdAt`, `puskesmasId`, or escalate `verificationStatus` to `'Terverifikasi'`.
 4. **Action-Based Updates & Strict Keys**:
    - Every `create` enforces `keys().hasAll(...) && keys().hasOnly(...)`.

@@ -508,7 +508,7 @@ export const DEFAULT_HOME_SETTINGS: HomeLandingSettings = {
   headerHeightPx: 68,
   partnerLogoStyle: DEFAULT_PARTNER_LOGO_STYLE,
   navDasboardLabel: 'Dasboard',
-  navStandarLabel: 'Standar DBD',
+  navStandarLabel: 'Standar Program',
   navProgramLabel: 'Program & Kegiatan',
   navBeritaLabel: 'Berita & Informasi',
   navLoginLabel: 'Login',
@@ -528,38 +528,62 @@ export const DEFAULT_HOME_SETTINGS: HomeLandingSettings = {
   radialHubTitle: 'SIPANTAU-DC',
   radialNodes: {
     login: { label: 'Login', sublabel: 'Masuk ke Sistem' },
-    standar: { label: 'Standar DBD', sublabel: 'Acuan Kemenkes' },
+    standar: { label: 'Standar Program', sublabel: 'Acuan Kemenkes' },
     dasboard: { label: 'Dasboard', sublabel: 'Statistik & Peta' },
     program: { label: 'Program & Kegiatan', sublabel: 'Galeri Lapangan' },
     berita: { label: 'Berita & Informasi', sublabel: 'Info Terkini' },
   },
-  standarTitle: 'Standar Program Pengendalian DBD Kementerian Kesehatan RI',
+  standarTitle: 'Standar Program Pengendalian DBD, Chikungunya & Malaria',
   standarSubtitle:
-    'Pedoman baku indikator kinerja surveilans epidemiologi, tata laksana klinis, dan pengendalian vektor Demam Berdarah Dengue di tingkat Puskesmas dan Dinas Kesehatan Kabupaten/Kota.',
+    'Pedoman baku indikator kinerja surveilans epidemiologi, tata laksana klinis, dan pengendalian vektor Kementerian Kesehatan RI.',
   standarCards: [
     {
-      title: 'Incidence Rate (IR)',
+      title: 'DBD · Incidence Rate (IR)',
       metric: '< 49 / 100.000',
       description:
         'Angka kesakitan tahunan per 100.000 penduduk sebagai ambang pengendalian kasus wilayah.',
     },
     {
-      title: 'Case Fatality Rate (CFR)',
+      title: 'DBD · Case Fatality Rate (CFR)',
       metric: '< 1,0%',
       description:
         'Persentase kematian di antara kasus DBD terkonfirmasi melalui deteksi dini dan rujukan cepat.',
     },
     {
-      title: 'Angka Bebas Jentik (ABJ)',
+      title: 'DBD & Chikungunya · Angka Bebas Jentik (ABJ)',
       metric: '≥ 95,0%',
       description:
-        'Minimal 95% rumah diperiksa bebas jentik Aedes aegypti melalui Gerakan 1 Rumah 1 Jumantik (3M Plus).',
+        'Minimal 95% rumah diperiksa bebas jentik Aedes aegypti / albopictus melalui PSN 3M Plus.',
     },
     {
-      title: 'Respon PE 1x24 Jam',
+      title: 'DBD & Chikungunya · Respon PE 1x24 Jam',
       metric: '100% Kasus',
       description:
-        'Penyelidikan Epidemiologi radius 100 meter (minimal 20 rumah) dilaksanakan segera setelah laporan KDRS diterima.',
+        'Penyelidikan Epidemiologi radius 100 meter (minimal 20 rumah) dilaksanakan segera setelah laporan KDRS.',
+    },
+    {
+      title: 'Chikungunya · Pemeriksaan IgM / PCR',
+      metric: '100% Suspek',
+      description:
+        'Konfirmasi serologi IgM atau PCR pada klaster suspek demam akut disertai nyeri sendi (artralgia).',
+    },
+    {
+      title: 'Malaria · Annual Parasite Incidence (API)',
+      metric: '< 1 / 1.000',
+      description:
+        'Angka kesakitan tahunan malaria terkonfirmasi per 1.000 penduduk sebagai indikator eliminasi wilayah.',
+    },
+    {
+      title: 'Malaria · Konfirmasi Lab (RDT / Mikroskopis)',
+      metric: '100% Suspek',
+      description:
+        'Setiap suspek malaria wajib diperiksa dengan RDT atau sediaan darah mikroskopis sebelum pengobatan.',
+    },
+    {
+      title: 'Malaria · Cakupan Pengobatan Standar (ACT)',
+      metric: '100% Positif',
+      description:
+        'Pemberian Obat Anti Malaria standar (ACT) sesuai spesies Plasmodium dan pemantauan hingga sembuh.',
     },
   ],
   footerLeft:
@@ -1014,6 +1038,27 @@ export function mergeSystemSettings(
       : savedHome?.radialNodes?.dasboard?.sublabel ||
         DEFAULT_HOME_SETTINGS.radialNodes.dasboard.sublabel;
 
+  const migratedStandarNavLabel =
+    !savedHome?.navStandarLabel || savedHome.navStandarLabel === 'Standar DBD'
+      ? DEFAULT_HOME_SETTINGS.navStandarLabel
+      : savedHome.navStandarLabel;
+  const migratedStandarNodeLabel =
+    !savedHome?.radialNodes?.standar?.label ||
+    savedHome.radialNodes.standar.label === 'Standar DBD'
+      ? DEFAULT_HOME_SETTINGS.radialNodes.standar.label
+      : savedHome.radialNodes.standar.label;
+  const migratedStandarTitle =
+    !savedHome?.standarTitle ||
+    savedHome.standarTitle ===
+      'Standar Program Pengendalian DBD Kementerian Kesehatan RI'
+      ? DEFAULT_HOME_SETTINGS.standarTitle
+      : savedHome.standarTitle;
+  const migratedStandarSubtitle =
+    !savedHome?.standarSubtitle ||
+    savedHome.standarSubtitle.includes('Demam Berdarah Dengue di tingkat Puskesmas')
+      ? DEFAULT_HOME_SETTINGS.standarSubtitle
+      : savedHome.standarSubtitle;
+
   return {
     themePresetId:
       THEME_PRESETS.some((t) => t.id === saved.themePresetId) &&
@@ -1029,6 +1074,7 @@ export function mergeSystemSettings(
     homeSettings: {
       ...DEFAULT_HOME_SETTINGS,
       ...(savedHome || {}),
+      navStandarLabel: migratedStandarNavLabel,
       brandName: migratedBrandName,
       brandLogoUrl: savedHome?.brandLogoUrl ?? DEFAULT_HOME_SETTINGS.brandLogoUrl,
       brandLogoStyle: {
@@ -1046,6 +1092,8 @@ export function mergeSystemSettings(
       heroDescription: migratedHeroDescription,
       heroSecondaryCta: migratedHeroSecondaryCta,
       radialHubTitle: migratedHubTitle,
+      standarTitle: migratedStandarTitle,
+      standarSubtitle: migratedStandarSubtitle,
       footerLeft: migratedFooterLeft,
       footerRight: migratedFooterRight,
       partnerLogos: Array.isArray(savedHome?.partnerLogos)
@@ -1059,6 +1107,7 @@ export function mergeSystemSettings(
         standar: {
           ...DEFAULT_HOME_SETTINGS.radialNodes.standar,
           ...(savedHome?.radialNodes?.standar || {}),
+          label: migratedStandarNodeLabel,
         },
         dasboard: {
           ...DEFAULT_HOME_SETTINGS.radialNodes.dasboard,
@@ -1076,7 +1125,7 @@ export function mergeSystemSettings(
       },
       standarCards:
         Array.isArray(savedHome?.standarCards) &&
-        savedHome.standarCards.length === 4
+        savedHome.standarCards.length >= 8
           ? savedHome.standarCards
           : DEFAULT_HOME_SETTINGS.standarCards,
     },

@@ -68,6 +68,7 @@ export default function App() {
     mediaItems,
     portalLogos,
     systemSettings,
+    firebaseConnected,
     login,
     loginWithGoogle,
     switchAdminPortal,
@@ -1123,6 +1124,32 @@ export default function App() {
         />
 
         <main className="flex-1 p-6 lg:p-8 max-w-[1440px] w-full mx-auto">
+          {!firebaseConnected && (
+            <div className="mb-5 px-4 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-950 text-xs flex flex-wrap items-center justify-between gap-3">
+              <span className="font-medium">
+                Mode lokal aktif — hubungkan akun Google agar perubahan tersimpan permanen ke Cloud Firestore.
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  void loginWithGoogle(
+                    currentUser.role,
+                    currentUser.puskesmasId
+                  ).then((res) => {
+                    if (res.ok) {
+                      showToast('Terhubung ke Cloud Firestore. Semua perubahan tersimpan permanen.');
+                    } else if (res.error) {
+                      showToast(res.error);
+                    }
+                  });
+                }}
+                className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold transition-colors shrink-0"
+              >
+                Hubungkan Google
+              </button>
+            </div>
+          )}
+
           {toast && (
             <div
               role="status"
@@ -1463,14 +1490,14 @@ export default function App() {
                 rawAccount={rawAccount}
                 dinkesSettings={dinkesPageCfg}
                 onUpdateDinkesSettings={updateDinkesPageSettings}
-                onUpdateAccountProfile={(payload) => {
+                onUpdateAccountProfile={(payload: any) => {
                   const res = updateAccountProfile(payload);
                   if (res.ok) {
                     showToast('Profil akun administrator berhasil diperbarui.');
                   }
                   return res;
                 }}
-                onChangePassword={(payload) => {
+                onChangePassword={(payload: any) => {
                   const res = changeAccountPassword(payload);
                   if (res.ok) {
                     showToast('Kata sandi berhasil diperbarui.');
@@ -1487,14 +1514,14 @@ export default function App() {
                   rawAccount={rawAccount}
                   dinkesSettings={dinkesPageCfg}
                   onUpdateDinkesSettings={updateDinkesPageSettings}
-                  onUpdateAccountProfile={(payload) => {
+                  onUpdateAccountProfile={(payload: any) => {
                     const res = updateAccountProfile(payload);
                     if (res.ok) {
                       showToast('Profil akun administrator berhasil diperbarui.');
                     }
                     return res;
                   }}
-                  onChangePassword={(payload) => {
+                  onChangePassword={(payload: any) => {
                     const res = changeAccountPassword(payload);
                     if (res.ok) {
                       showToast('Kata sandi berhasil diperbarui.');

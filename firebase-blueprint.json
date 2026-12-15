@@ -717,6 +717,350 @@
         }
       },
       "required": ["scopeKey", "imageUrl", "updatedByUid", "updatedAt"]
+    },
+    "WilayahKabupaten": {
+      "title": "WilayahKabupaten",
+      "description": "Regency/City (Kabupaten/Kota) master administrative record with population baseline.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "type": {
+          "type": "string",
+          "enum": ["Kabupaten", "Kota"],
+          "maxLength": 16
+        },
+        "population": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "code", "name", "type", "population", "updatedAt"]
+    },
+    "PublicCaseSummary": {
+      "title": "PublicCaseSummary",
+      "description": "De-identified public epidemiological case summary (zero patient PII) for Beranda dashboard and map.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "kabupatenKotaId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "kecamatanId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "puskesmasId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "statusPerawatan": {
+          "type": "string",
+          "enum": ["Rawat Jalan", "Rawat Inap"],
+          "maxLength": 20
+        },
+        "tipeFaskesPerawat": {
+          "type": "string",
+          "enum": ["Puskesmas DTP", "Rumah Sakit", ""],
+          "maxLength": 24
+        },
+        "faskesPerawatId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "faskesPerawat": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "tanggalSakit": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 20
+        },
+        "mingguEpidemiologi": {
+          "type": "number"
+        },
+        "tahun": {
+          "type": "number"
+        },
+        "caseCategories": {
+          "type": "array"
+        },
+        "categoryDiagnoses": {
+          "type": "object"
+        },
+        "diagnosis": {
+          "type": "string",
+          "enum": ["DD", "DBD", "SSD", "Suspek"],
+          "maxLength": 16
+        },
+        "statusAkhir": {
+          "type": "string",
+          "enum": ["Dirawat", "Sembuh", "Meninggal"],
+          "maxLength": 20
+        },
+        "peStatus": {
+          "type": "string",
+          "enum": ["Sudah PE", "Belum PE"],
+          "maxLength": 16
+        },
+        "peRumahDiperiksa": {
+          "type": "number"
+        },
+        "peAbj": {
+          "type": "number"
+        },
+        "chikungunyaIgm": {
+          "type": "string",
+          "enum": ["Positif", "Negatif", "Belum Diperiksa"],
+          "maxLength": 24
+        },
+        "chikungunyaPcr": {
+          "type": "string",
+          "enum": ["Positif", "Negatif", "Belum Diperiksa"],
+          "maxLength": 24
+        },
+        "malariaRdt": {
+          "type": "string",
+          "enum": ["Positif", "Negatif", "Belum Diperiksa"],
+          "maxLength": 24
+        },
+        "malariaMikroskopis": {
+          "type": "string",
+          "enum": ["Belum Diperiksa", "Negatif", "Positif P. falciparum", "Positif P. vivax", "Positif Mix"],
+          "maxLength": 40
+        },
+        "verificationStatus": {
+          "type": "string",
+          "enum": ["Menunggu Verifikasi", "Terverifikasi", "Perlu Revisi"],
+          "maxLength": 32
+        },
+        "isKlbFlag": {
+          "type": "boolean"
+        },
+        "reportedByUserId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "kabupatenKotaId",
+        "kecamatanId",
+        "puskesmasId",
+        "faskesPerawat",
+        "tanggalSakit",
+        "mingguEpidemiologi",
+        "tahun",
+        "diagnosis",
+        "statusAkhir",
+        "peStatus",
+        "peRumahDiperiksa",
+        "peAbj",
+        "verificationStatus",
+        "reportedByUserId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OfficerAccountRecord": {
+      "title": "OfficerAccountRecord",
+      "description": "Admin-managed officer roster record (passwords excluded from cloud storage).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "username": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "role": {
+          "type": "string",
+          "enum": ["dinkes", "puskesmas", "rumah_sakit"],
+          "maxLength": 16
+        },
+        "canSwitchPortal": {
+          "type": "boolean"
+        },
+        "unitName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "puskesmasId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "kecamatanId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "kabupatenKotaId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "nip": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "name", "email", "role", "unitName", "updatedAt"]
+    },
+    "AccountInvite": {
+      "title": "AccountInvite",
+      "description": "Email-keyed facility assignment record so Google OAuth logins resolve their assigned Puskesmas/RS automatically.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["dinkes", "puskesmas", "rumah_sakit"],
+          "maxLength": 16
+        },
+        "unitName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "puskesmasId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "kecamatanId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "kabupatenKotaId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "nip": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "email", "name", "role", "unitName", "updatedAt"]
+    },
+    "SyncManifest": {
+      "title": "SyncManifest",
+      "description": "Singleton sentinel document indicating initial cloud data seed completion so deletions persist.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "seededVersion": {
+          "type": "number"
+        },
+        "seededByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "seededAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "seededVersion", "seededByUid", "seededAt"]
     }
   },
   "firestore": {
@@ -734,7 +1078,11 @@
     },
     "/puskesmas/{puskesmasId}": {
       "schema": { "$ref": "#/entities/PuskesmasUnit" },
-      "description": "Puskesmas unit records."
+      "description": "Puskesmas and RS/Klinik facility master records."
+    },
+    "/kabupaten_kota/{kabId}": {
+      "schema": { "$ref": "#/entities/WilayahKabupaten" },
+      "description": "Kabupaten/Kota administrative master records."
     },
     "/wilayah_kecamatan/{kecamatanId}": {
       "schema": { "$ref": "#/entities/WilayahKecamatan" },
@@ -746,7 +1094,11 @@
     },
     "/cases/{caseId}": {
       "schema": { "$ref": "#/entities/DbdCaseRecord" },
-      "description": "Dengue/Chikungunya surveillance case records."
+      "description": "Dengue/Chikungunya surveillance case records (full PII, RBAC protected)."
+    },
+    "/public_cases/{caseId}": {
+      "schema": { "$ref": "#/entities/PublicCaseSummary" },
+      "description": "De-identified epidemiological summary records for Public Beranda dashboard."
     },
     "/media_items/{mediaId}": {
       "schema": { "$ref": "#/entities/MediaContent" },
@@ -759,6 +1111,18 @@
     "/portal_logos/{logoId}": {
       "schema": { "$ref": "#/entities/PortalLogo" },
       "description": "Scoped portal header logos."
+    },
+    "/officer_accounts/{accountId}": {
+      "schema": { "$ref": "#/entities/OfficerAccountRecord" },
+      "description": "Admin-managed officer roster records."
+    },
+    "/account_invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/AccountInvite" },
+      "description": "Email-keyed facility role invites for verified Google users."
+    },
+    "/sync_manifest/{docId}": {
+      "schema": { "$ref": "#/entities/SyncManifest" },
+      "description": "Cloud initialization manifest singleton document."
     }
   }
 }

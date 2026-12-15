@@ -102,6 +102,13 @@ export function LoginModal({
         `/api/auth/verify-reset-token?token=${encodeURIComponent(initialResetToken)}`
       )
         .then(async (res) => {
+          const contentType = res.headers.get('content-type') || '';
+          if (!contentType.includes('application/json')) {
+            setError(
+              'Layanan reset kata sandi berbasis server tidak aktif pada mode hosting statis. Hubungi Admin Dinkes atau masuk dengan Google.'
+            );
+            return;
+          }
           const data = (await res.json()) as {
             ok: boolean;
             email?: string;
@@ -194,6 +201,13 @@ export function LoginModal({
         },
         body: JSON.stringify({ email: cleanEmail }),
       });
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        setError(
+          'Pengiriman email reset kata sandi tidak tersedia pada hosting statis. Silakan masuk dengan akun Google atau hubungi Admin Dinkes.'
+        );
+        return;
+      }
       const data = (await res.json()) as {
         ok: boolean;
         message?: string;
@@ -243,6 +257,13 @@ export function LoginModal({
           newPassword,
         }),
       });
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        setError(
+          'Layanan reset kata sandi tidak tersedia pada hosting statis. Hubungi Admin Dinkes atau masuk dengan Google.'
+        );
+        return;
+      }
       const data = (await res.json()) as {
         ok: boolean;
         accountId?: string;

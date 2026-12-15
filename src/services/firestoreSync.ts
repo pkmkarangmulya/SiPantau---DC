@@ -3,7 +3,9 @@ import {
   collection,
   deleteDoc,
   doc,
+  DocumentReference,
   getDoc,
+  getDocs,
   limit,
   onSnapshot,
   orderBy,
@@ -14,17 +16,24 @@ import {
   Unsubscribe,
   updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import {
   auth,
   BOOTSTRAPPED_ADMIN_EMAIL,
+  buildAccountInviteUpdatableFields,
   buildAppSettingsFirestoreFields,
   buildCaseFirestoreUpdatableFields,
+  buildKabupatenFirestoreFields,
   buildKecamatanFirestoreFields,
   buildKelurahanFirestoreFields,
   buildMediaFirestoreFields,
+  buildOfficerAccountUpdatableFields,
+  buildPublicCaseSummaryUpdatableFields,
   buildPuskesmasFirestoreFields,
+  clampNumber,
   db,
+  emailToInviteId,
   googleProvider,
   handleFirestoreError,
   OperationType,
@@ -35,11 +44,13 @@ import {
 } from '../firebase';
 import {
   DbdCase,
+  KabupatenKota,
   Kecamatan,
   Kelurahan,
   MediaContentItem,
   Puskesmas,
   SystemSettings,
+  UserAccount,
   UserRole,
 } from '../types/dbd';
 import { mergeSystemSettings } from '../utils/themeRegistry';
@@ -68,25 +79,59 @@ export interface ResolvedFirebaseSession {
   isAdmin: boolean;
 }
 
-// Track document IDs known to exist in Firestore from active listeners
+export interface PublicBootstrapPayload {
+  cloudInitialized: boolean;
+  publicCases?: DbdCase[];
+  kabupatenKota?: KabupatenKota[];
+  kecamatan?: Kecamatan[];
+  kelurahan?: Kelurahan[];
+  puskesmas?: Puskesmas[];
+  mediaItems?: MediaContentItem[];
+  systemSettings?: SystemSettings;
+  portalLogos?: Record<string, string>;
+}
+
+export interface SeedSnapshotPayload {
+  cases: DbdCase[];
+  kabupatenKota: KabupatenKota[];
+  kecamatan: Kecamatan[];
+  puskesmas: Puskesmas[];
+  kelurahan: Kelurahan[];
+  mediaItems: MediaContentItem[];
+  accounts: UserAccount[];
+  portalLogos: Record<string, string>;
+  systemSettings: SystemSettings;
+}
+
+// Track document IDs known to exist in Firestore
 const knownIds = {
   cases: new Set<string>(),
+  publicCases: new Set<string>(),
   puskesmas: new Set<string>(),
+  kabupatenKota: new Set<string>(),
   kecamatan: new Set<string>(),
   kelurahan: new Set<string>(),
   media: new Set<string>(),
+  officerAccounts: new Set<string>(),
+  accountInvites: new Set<string>(),
   appSettings: false,
   portalLogos: new Set<string>(),
+  syncManifest: false,
 };
 
 export function resetKnownFirestoreIds(): void {
   knownIds.cases.clear();
+  knownIds.publicCases.clear();
   knownIds.puskesmas.clear();
+  knownIds.kabupatenKota.clear();
   knownIds.kecamatan.clear();
   knownIds.kelurahan.clear();
   knownIds.media.clear();
+  knownIds.officerAccounts.clear();
+  knownIds.accountInvites.clear();
   knownIds.appSettings = false;
   knownIds.portalLogos.clear();
+  knownIds.syncManifest = false;
 }
 
 function timestampToIso(val: unknown, fallback: string): string {
@@ -97,6 +142,431 @@ function timestampToIso(val: unknown, fallback: string): string {
     return val;
   }
   return fallback;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function mapPuskesmasDoc(id: string, d: Record<string, any>): Puskesmas {
+  return {
+    id: String(d.id || id),
+    code: String(d.code || ''),
+    kodeKemenkes: d.kodeKemenkes ? String(d.kodeKemenkes) : undefined,
+    name: String(d.name || ''),
+    kabupatenKotaId: String(d.kabupatenKotaId || ''),
+    kecamatanId: String(d.kecamatanId || ''),
+    address: String(d.address || '-'),
+    kepalaPuskesmas: String(d.kepalaPuskesmas || '-'),
+    nipKepalaPuskesmas: d.nipKepalaPuskesmas
+      ? String(d.nipKepalaPuskesmas)
+      : undefined,
+    kategori: d.kategori ? String(d.kategori) : undefined,
+    phone: d.phone ? String(d.phone) : undefined,
+    emailUnit: d.emailUnit ? String(d.emailUnit) : undefined,
+    facilityType: d.facilityType === 'rs_klinik' ? 'rs_klinik' : 'puskesmas',
+  };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function mapKabupatenDoc(id: string, d: Record<string, any>): KabupatenKota {
+  return {
+    id: String(d.id || id),
+    code: String(d.code || ''),
+    name: String(d.name || ''),
+    type: d.type === 'Kota' ? 'Kota' : 'Kabupaten',
+    population: Number(d.population) || 0,
+  };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function mapKecamatanDoc(id: string, d: Record<string, any>): Kecamatan {
+  return {
+    id: String(d.id || id),
+    code: String(d.code || ''),
+    name: String(d.name || ''),
+    kabupatenKotaId: String(d.kabupatenKotaId || ''),
+    population: Number(d.population) || 0,
+  };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function mapKelurahanDoc(id: string, d: Record<string, any>): Kelurahan {
+  return {
+    id: String(d.id || id),
+    code: String(d.code || ''),
+    name: String(d.name || ''),
+    jenis: d.jenis === 'Kelurahan' ? 'Kelurahan' : 'Desa',
+    provinsiCode: d.provinsiCode ? String(d.provinsiCode) : undefined,
+    provinsiName: d.provinsiName ? String(d.provinsiName) : undefined,
+    kabupatenKotaId: String(d.kabupatenKotaId || ''),
+    kecamatanId: String(d.kecamatanId || ''),
+    puskesmasId: String(d.puskesmasId || ''),
+    population: Number(d.population) || 0,
+    sasaran: d.sasaran !== undefined ? Number(d.sasaran) : undefined,
+  };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function mapMediaDoc(id: string, d: Record<string, any>): MediaContentItem {
+  return {
+    id: String(d.id || id),
+    type: d.type === 'berita' ? 'berita' : 'program',
+    title: String(d.title || ''),
+    subtitle: String(d.subtitle || ''),
+    description: String(d.description || ''),
+    imageUrl: String(d.imageUrl || ''),
+    date: String(d.date || ''),
+    author: String(d.author || ''),
+  };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function mapPublicCaseDoc(id: string, d: Record<string, any>): DbdCase {
+  const nowIso = new Date().toISOString();
+  const createdIso = timestampToIso(d.createdAt, nowIso);
+  const updatedIso = timestampToIso(d.updatedAt, createdIso);
+  return {
+    id: String(d.id || id),
+    noRegister: String(d.id || id),
+    nik: '-',
+    namaPasien: 'Pasien Terlapor',
+    umur: 0,
+    jenisKelamin: 'L',
+    alamat: '-',
+    rtRw: '-',
+    kabupatenKotaId: String(d.kabupatenKotaId || ''),
+    kecamatanId: String(d.kecamatanId || ''),
+    kelurahanId: '',
+    puskesmasId: String(d.puskesmasId || ''),
+    statusPerawatan:
+      d.statusPerawatan === 'Rawat Jalan'
+        ? 'Rawat Jalan'
+        : d.statusPerawatan === 'Rawat Inap'
+          ? 'Rawat Inap'
+          : undefined,
+    tipeFaskesPerawat:
+      d.tipeFaskesPerawat === 'Puskesmas DTP'
+        ? 'Puskesmas DTP'
+        : d.tipeFaskesPerawat === 'Rumah Sakit'
+          ? 'Rumah Sakit'
+          : undefined,
+    faskesPerawatId: d.faskesPerawatId ? String(d.faskesPerawatId) : undefined,
+    faskesPerawat: String(d.faskesPerawat || ''),
+    tanggalSakit: String(d.tanggalSakit || ''),
+    tanggalMasukFaskes: String(d.tanggalSakit || ''),
+    tanggalLapor: String(d.tanggalSakit || ''),
+    mingguEpidemiologi: Number(d.mingguEpidemiologi) || 1,
+    tahun: Number(d.tahun) || 2026,
+    caseCategories: Array.isArray(d.caseCategories) ? d.caseCategories : undefined,
+    categoryDiagnoses:
+      d.categoryDiagnoses && typeof d.categoryDiagnoses === 'object'
+        ? d.categoryDiagnoses
+        : undefined,
+    diagnosis: d.diagnosis || 'DBD',
+    lab: {
+      trombosit: 0,
+      hematokrit: 0,
+      ns1: 'Belum Diperiksa',
+      igmIgg: 'Belum Diperiksa',
+      chikungunyaIgm: d.chikungunyaIgm || undefined,
+      chikungunyaPcr: d.chikungunyaPcr || undefined,
+      malariaRdt: d.malariaRdt || undefined,
+      malariaMikroskopis: d.malariaMikroskopis || undefined,
+    },
+    statusAkhir: d.statusAkhir || 'Dirawat',
+    pe: {
+      statusPe: d.peStatus === 'Sudah PE' ? 'Sudah PE' : 'Belum PE',
+      rumahDiperiksa: Number(d.peRumahDiperiksa) || 0,
+      rumahPositifJentik: 0,
+      abj: Number(d.peAbj) || 0,
+      tindakLanjut: [],
+    },
+    verificationStatus: d.verificationStatus || 'Menunggu Verifikasi',
+    isKlbFlag: Boolean(d.isKlbFlag),
+    reportedByUserId: String(d.reportedByUserId || ''),
+    reportedByName: 'Petugas Surveilans',
+    createdAt: createdIso,
+    updatedAt: updatedIso,
+  };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function mapOfficerAccountDoc(id: string, d: Record<string, any>): UserAccount {
+  return {
+    id: String(d.id || id),
+    username: d.username ? String(d.username) : undefined,
+    name: String(d.name || ''),
+    email: String(d.email || ''),
+    password: '',
+    role:
+      d.role === 'dinkes'
+        ? 'dinkes'
+        : d.role === 'rumah_sakit'
+          ? 'rumah_sakit'
+          : 'puskesmas',
+    canSwitchPortal: Boolean(d.canSwitchPortal),
+    unitName: String(d.unitName || ''),
+    puskesmasId: d.puskesmasId ? String(d.puskesmasId) : undefined,
+    kecamatanId: d.kecamatanId ? String(d.kecamatanId) : undefined,
+    kabupatenKotaId: d.kabupatenKotaId ? String(d.kabupatenKotaId) : undefined,
+    nip: String(d.nip || '-'),
+    phone: String(d.phone || '-'),
+  };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function mapCaseDocSnapshot(id: string, d: Record<string, any>): DbdCase {
+  const nowIso = new Date().toISOString();
+  return {
+    id: String(d.id || id),
+    noRegister: String(d.noRegister || ''),
+    nik: String(d.nik || ''),
+    namaPasien: String(d.namaPasien || ''),
+    tanggalLahir: d.tanggalLahir ? String(d.tanggalLahir) : undefined,
+    umur: Number(d.umur) || 0,
+    kelompokUsia: d.kelompokUsia || undefined,
+    jenisKelamin: d.jenisKelamin === 'P' ? 'P' : 'L',
+    alamat: String(d.alamat || ''),
+    rtRw: String(d.rtRw || ''),
+    kabupatenKotaId: String(d.kabupatenKotaId || ''),
+    kecamatanId: String(d.kecamatanId || ''),
+    kelurahanId: String(d.kelurahanId || ''),
+    puskesmasId: String(d.puskesmasId || ''),
+    statusPerawatan:
+      d.statusPerawatan === 'Rawat Jalan'
+        ? 'Rawat Jalan'
+        : d.statusPerawatan === 'Rawat Inap'
+          ? 'Rawat Inap'
+          : undefined,
+    tipeFaskesPerawat:
+      d.tipeFaskesPerawat === 'Puskesmas DTP'
+        ? 'Puskesmas DTP'
+        : d.tipeFaskesPerawat === 'Rumah Sakit'
+          ? 'Rumah Sakit'
+          : undefined,
+    faskesPerawatId: d.faskesPerawatId ? String(d.faskesPerawatId) : undefined,
+    faskesPerawat: String(d.faskesPerawat || ''),
+    tanggalSakit: String(d.tanggalSakit || ''),
+    tanggalMasukFaskes: String(d.tanggalMasukFaskes || ''),
+    tanggalLapor: String(d.tanggalLapor || ''),
+    isBackdate: typeof d.isBackdate === 'boolean' ? d.isBackdate : undefined,
+    backdateProposedDate: d.backdateProposedDate
+      ? String(d.backdateProposedDate)
+      : undefined,
+    backdateReason: d.backdateReason ? String(d.backdateReason) : undefined,
+    backdateStatus: d.backdateStatus ? d.backdateStatus : undefined,
+    mingguEpidemiologi: Number(d.mingguEpidemiologi) || 1,
+    tahun: Number(d.tahun) || 2026,
+    caseCategories: Array.isArray(d.caseCategories) ? d.caseCategories : undefined,
+    categoryDiagnoses:
+      d.categoryDiagnoses && typeof d.categoryDiagnoses === 'object'
+        ? d.categoryDiagnoses
+        : undefined,
+    diagnosis: d.diagnosis || 'DBD',
+    lab: {
+      trombosit: Number(d.lab?.trombosit) || 0,
+      hematokrit: Number(d.lab?.hematokrit) || 0,
+      ns1: d.lab?.ns1 || 'Belum Diperiksa',
+      igmIgg: d.lab?.igmIgg || 'Belum Diperiksa',
+      chikungunyaIgm: d.lab?.chikungunyaIgm || undefined,
+      chikungunyaPcr: d.lab?.chikungunyaPcr || undefined,
+      malariaRdt: d.lab?.malariaRdt || undefined,
+      malariaMikroskopis: d.lab?.malariaMikroskopis || undefined,
+    },
+    statusAkhir: d.statusAkhir || 'Dirawat',
+    tanggalAkhirPemantauan: d.tanggalAkhirPemantauan
+      ? String(d.tanggalAkhirPemantauan)
+      : undefined,
+    monitoringStatus:
+      d.monitoringStatus === 'Selesai Pemantauan'
+        ? 'Selesai Pemantauan'
+        : d.monitoringStatus === 'Aktif Dipantau'
+          ? 'Aktif Dipantau'
+          : undefined,
+    monitoringLogs: Array.isArray(d.monitoringLogs) ? d.monitoringLogs : undefined,
+    pe: {
+      statusPe: d.pe?.statusPe === 'Sudah PE' ? 'Sudah PE' : 'Belum PE',
+      tanggalPe: d.pe?.tanggalPe ? String(d.pe.tanggalPe) : undefined,
+      rumahDiperiksa: Number(d.pe?.rumahDiperiksa) || 0,
+      rumahPositifJentik: Number(d.pe?.rumahPositifJentik) || 0,
+      abj: Number(d.pe?.abj) || 0,
+      tindakLanjut: Array.isArray(d.pe?.tindakLanjut) ? d.pe.tindakLanjut : [],
+      kepalaKeluarga: d.pe?.kepalaKeluarga ? String(d.pe.kepalaKeluarga) : undefined,
+      noKk: d.pe?.noKk ? String(d.pe.noKk) : undefined,
+      noKkBelumDiketahui:
+        typeof d.pe?.noKkBelumDiketahui === 'boolean'
+          ? d.pe.noKkBelumDiketahui
+          : undefined,
+      petugasPe: d.pe?.petugasPe ? String(d.pe.petugasPe) : undefined,
+      jumlahPenderitaDemam:
+        d.pe?.jumlahPenderitaDemam !== undefined
+          ? Number(d.pe.jumlahPenderitaDemam)
+          : undefined,
+      jumlahSuspekTambahan:
+        d.pe?.jumlahSuspekTambahan !== undefined
+          ? Number(d.pe.jumlahSuspekTambahan)
+          : undefined,
+      kontainerDiperiksa:
+        d.pe?.kontainerDiperiksa !== undefined
+          ? Number(d.pe.kontainerDiperiksa)
+          : undefined,
+      kontainerPositif:
+        d.pe?.kontainerPositif !== undefined
+          ? Number(d.pe.kontainerPositif)
+          : undefined,
+      hi: d.pe?.hi !== undefined ? Number(d.pe.hi) : undefined,
+      ci: d.pe?.ci !== undefined ? Number(d.pe.ci) : undefined,
+      bi: d.pe?.bi !== undefined ? Number(d.pe.bi) : undefined,
+      jenisTpaPositif: Array.isArray(d.pe?.jenisTpaPositif)
+        ? d.pe.jenisTpaPositif
+        : undefined,
+      daftarSuspek: Array.isArray(d.pe?.daftarSuspek)
+        ? d.pe.daftarSuspek
+        : undefined,
+      daftarRumah: Array.isArray(d.pe?.daftarRumah) ? d.pe.daftarRumah : undefined,
+      kesimpulanPe: d.pe?.kesimpulanPe ? String(d.pe.kesimpulanPe) : undefined,
+    },
+    verificationStatus: d.verificationStatus || 'Menunggu Verifikasi',
+    verificationNote: d.verificationNote ? String(d.verificationNote) : undefined,
+    verifiedBy: d.verifiedBy ? String(d.verifiedBy) : undefined,
+    verifiedAt: d.verifiedAt ? String(d.verifiedAt) : undefined,
+    isKlbFlag: Boolean(d.isKlbFlag),
+    reportedByUserId: String(d.reportedByUserId || ''),
+    reportedByName: String(d.reportedByName || ''),
+    catatan: d.catatan ? String(d.catatan) : undefined,
+    createdAt: timestampToIso(d.createdAt, nowIso),
+    updatedAt: timestampToIso(d.updatedAt, nowIso),
+  };
+}
+
+/**
+ * One-time public read on app boot so unauthenticated Beranda visitors &
+ * cache-cleared browsers immediately reflect saved Cloud Firestore data
+ * (Hero, Banner, Brand, Logo, Partner Logos, Theme, Media, Wilayah, Faskes, De-identified Cases).
+ */
+export async function fetchPublicBootstrapData(): Promise<PublicBootstrapPayload> {
+  const result: PublicBootstrapPayload = { cloudInitialized: false };
+  try {
+    const manifestSnap = await getDoc(doc(db, 'sync_manifest', 'state'));
+    knownIds.syncManifest = manifestSnap.exists();
+    result.cloudInitialized = manifestSnap.exists();
+  } catch {
+    result.cloudInitialized = false;
+  }
+
+  const [
+    settingsRes,
+    logosRes,
+    mediaRes,
+    kabRes,
+    kecRes,
+    kelRes,
+    pkmRes,
+    publicCasesRes,
+  ] = await Promise.allSettled([
+    getDoc(doc(db, 'app_settings', 'global')),
+    getDocs(query(collection(db, 'portal_logos'), limit(150))),
+    getDocs(
+      query(
+        collection(db, 'media_items'),
+        where('type', 'in', ['program', 'berita']),
+        limit(100)
+      )
+    ),
+    getDocs(query(collection(db, 'kabupaten_kota'), limit(50))),
+    getDocs(query(collection(db, 'wilayah_kecamatan'), limit(100))),
+    getDocs(query(collection(db, 'wilayah_kelurahan'), limit(500))),
+    getDocs(query(collection(db, 'puskesmas'), limit(150))),
+    getDocs(query(collection(db, 'public_cases'), limit(250))),
+  ]);
+
+  if (settingsRes.status === 'fulfilled' && settingsRes.value.exists()) {
+    knownIds.appSettings = true;
+    result.systemSettings = mergeSystemSettings(
+      settingsRes.value.data() as Partial<SystemSettings>
+    );
+  }
+
+  if (logosRes.status === 'fulfilled') {
+    const logos: Record<string, string> = {};
+    knownIds.portalLogos.clear();
+    logosRes.value.docs.forEach((docSnap) => {
+      knownIds.portalLogos.add(docSnap.id);
+      const d = docSnap.data();
+      if (typeof d.imageUrl === 'string' && d.imageUrl) {
+        logos[String(d.scopeKey || docSnap.id)] = d.imageUrl;
+      }
+    });
+    if (result.cloudInitialized || Object.keys(logos).length > 0) {
+      result.portalLogos = logos;
+    }
+  }
+
+  if (mediaRes.status === 'fulfilled') {
+    knownIds.media.clear();
+    const items = mediaRes.value.docs.map((docSnap) => {
+      knownIds.media.add(docSnap.id);
+      return mapMediaDoc(docSnap.id, docSnap.data());
+    });
+    if (result.cloudInitialized || items.length > 0) {
+      result.mediaItems = items;
+    }
+  }
+
+  if (kabRes.status === 'fulfilled') {
+    knownIds.kabupatenKota.clear();
+    const items = kabRes.value.docs.map((docSnap) => {
+      knownIds.kabupatenKota.add(docSnap.id);
+      return mapKabupatenDoc(docSnap.id, docSnap.data());
+    });
+    if (result.cloudInitialized && items.length > 0) {
+      result.kabupatenKota = items;
+    }
+  }
+
+  if (kecRes.status === 'fulfilled') {
+    knownIds.kecamatan.clear();
+    const items = kecRes.value.docs.map((docSnap) => {
+      knownIds.kecamatan.add(docSnap.id);
+      return mapKecamatanDoc(docSnap.id, docSnap.data());
+    });
+    if (result.cloudInitialized && items.length > 0) {
+      result.kecamatan = items;
+    }
+  }
+
+  if (kelRes.status === 'fulfilled') {
+    knownIds.kelurahan.clear();
+    const items = kelRes.value.docs.map((docSnap) => {
+      knownIds.kelurahan.add(docSnap.id);
+      return mapKelurahanDoc(docSnap.id, docSnap.data());
+    });
+    if (result.cloudInitialized && items.length > 0) {
+      result.kelurahan = items;
+    }
+  }
+
+  if (pkmRes.status === 'fulfilled') {
+    knownIds.puskesmas.clear();
+    const items = pkmRes.value.docs.map((docSnap) => {
+      knownIds.puskesmas.add(docSnap.id);
+      return mapPuskesmasDoc(docSnap.id, docSnap.data());
+    });
+    if (result.cloudInitialized && items.length > 0) {
+      result.puskesmas = items;
+    }
+  }
+
+  if (publicCasesRes.status === 'fulfilled') {
+    knownIds.publicCases.clear();
+    const items = publicCasesRes.value.docs.map((docSnap) => {
+      knownIds.publicCases.add(docSnap.id);
+      return mapPublicCaseDoc(docSnap.id, docSnap.data());
+    });
+    if (result.cloudInitialized || items.length > 0) {
+      result.publicCases = items;
+    }
+  }
+
+  return result;
 }
 
 export async function resolveOrBootstrapFirebaseUser(
@@ -118,8 +588,50 @@ export async function resolveOrBootstrapFirebaseUser(
         isAdmin = true;
       }
     } catch {
-      // Missing admin marker denies get for non-admins; treat as false
       isAdmin = false;
+    }
+  }
+
+  // Look up optional Dinkes-provisioned invite for this email
+  let inviteData: {
+    role: UserRole;
+    name: string;
+    unitName: string;
+    puskesmasId: string;
+    kecamatanId: string;
+    kabupatenKotaId: string;
+    nip: string;
+    phone: string;
+  } | null = null;
+
+  if (!isAdmin && email) {
+    try {
+      const inviteSnap = await getDoc(
+        doc(db, 'account_invites', emailToInviteId(email))
+      );
+      if (inviteSnap.exists()) {
+        const d = inviteSnap.data();
+        const invRole: UserRole =
+          d.role === 'rumah_sakit'
+            ? 'rumah_sakit'
+            : d.role === 'dinkes'
+              ? 'puskesmas'
+              : 'puskesmas';
+        inviteData = {
+          role: invRole,
+          name: String(d.name || user.displayName || 'Petugas'),
+          unitName: String(d.unitName || 'Unit Layanan'),
+          puskesmasId: d.puskesmasId ? sanitizeOptionalId(String(d.puskesmasId)) : '',
+          kecamatanId: d.kecamatanId ? sanitizeOptionalId(String(d.kecamatanId)) : '',
+          kabupatenKotaId: d.kabupatenKotaId
+            ? sanitizeOptionalId(String(d.kabupatenKotaId))
+            : '',
+          nip: d.nip ? String(d.nip) : '-',
+          phone: d.phone ? String(d.phone) : '-',
+        };
+      }
+    } catch {
+      inviteData = null;
     }
   }
 
@@ -145,13 +657,33 @@ export async function resolveOrBootstrapFirebaseUser(
       if (profileData.role === 'dinkes') {
         isAdmin = isAdmin || isBootstrappedAdmin;
       }
+      // If user doc exists without linked facility and invite exists, inherit invite display in memory
+      if (!profileData.puskesmasId && inviteData?.puskesmasId) {
+        profileData = {
+          ...profileData,
+          role: inviteData.role,
+          unitName: inviteData.unitName,
+          puskesmasId: inviteData.puskesmasId,
+          kecamatanId: inviteData.kecamatanId,
+          kabupatenKotaId: inviteData.kabupatenKotaId,
+        };
+      }
     }
   } catch (err) {
     handleFirestoreError(err, OperationType.GET, `users/${user.uid}`);
   }
 
   if (!profileData) {
-    const defaultRole: UserRole = isAdmin ? 'dinkes' : 'puskesmas';
+    let invitePuskesmasExists = false;
+    if (inviteData?.puskesmasId) {
+      try {
+        const pSnap = await getDoc(doc(db, 'puskesmas', inviteData.puskesmasId));
+        invitePuskesmasExists = pSnap.exists();
+      } catch {
+        invitePuskesmasExists = false;
+      }
+    }
+
     const createdProfile: FirebaseUserProfile = isAdmin
       ? {
           uid: user.uid,
@@ -166,25 +698,39 @@ export async function resolveOrBootstrapFirebaseUser(
           kecamatanId: 'kec-320501',
           kabupatenKotaId: 'kab-3205',
         }
-      : {
-          uid: user.uid,
-          displayName: truncateNonEmpty(
-            user.displayName || email.split('@')[0] || 'Petugas',
-            120,
-            'Petugas'
-          ),
-          role: 'puskesmas',
-          unitName: 'Unit Puskesmas',
-          puskesmasId: '',
-          kecamatanId: '',
-          kabupatenKotaId: '',
-        };
+      : inviteData
+        ? {
+            uid: user.uid,
+            displayName: truncateNonEmpty(
+              user.displayName || inviteData.name,
+              120,
+              'Petugas'
+            ),
+            role: inviteData.role,
+            unitName: truncateNonEmpty(inviteData.unitName, 160, 'Unit Layanan'),
+            puskesmasId: invitePuskesmasExists ? inviteData.puskesmasId : '',
+            kecamatanId: inviteData.kecamatanId,
+            kabupatenKotaId: inviteData.kabupatenKotaId,
+          }
+        : {
+            uid: user.uid,
+            displayName: truncateNonEmpty(
+              user.displayName || email.split('@')[0] || 'Petugas',
+              120,
+              'Petugas'
+            ),
+            role: 'puskesmas',
+            unitName: 'Unit Puskesmas',
+            puskesmasId: '',
+            kecamatanId: '',
+            kabupatenKotaId: '',
+          };
 
     try {
       await setDoc(userDocRef, {
         uid: sanitizeId(user.uid),
         displayName: createdProfile.displayName,
-        role: defaultRole,
+        role: createdProfile.role,
         unitName: truncateNonEmpty(createdProfile.unitName, 160, 'Unit'),
         puskesmasId: sanitizeOptionalId(createdProfile.puskesmasId),
         kecamatanId: sanitizeOptionalId(createdProfile.kecamatanId),
@@ -216,19 +762,21 @@ export async function resolveOrBootstrapFirebaseUser(
 
   if (!privateData) {
     const cleanEmail = truncateNonEmpty(email || `${user.uid}@local`, 160);
+    const defaultNip = truncateBounded(inviteData?.nip, 40, '-');
+    const defaultPhone = truncateBounded(inviteData?.phone, 32, '-');
     try {
       await setDoc(privateDocRef, {
         uid: sanitizeId(user.uid),
         email: cleanEmail,
-        nip: '-',
-        phone: '-',
+        nip: defaultNip,
+        phone: defaultPhone,
         updatedAt: serverTimestamp(),
       });
       privateData = {
         uid: user.uid,
         email: cleanEmail,
-        nip: '-',
-        phone: '-',
+        nip: defaultNip,
+        phone: defaultPhone,
       };
     } catch (err) {
       handleFirestoreError(
@@ -275,14 +823,220 @@ export async function signOutFirebase(): Promise<void> {
   await signOut(auth);
 }
 
+interface BatchWriteOp {
+  ref: DocumentReference;
+  data: Record<string, unknown>;
+}
+
+async function commitChunkedBatchSets(
+  ops: BatchWriteOp[],
+  chunkSize = 350
+): Promise<void> {
+  for (let i = 0; i < ops.length; i += chunkSize) {
+    const slice = ops.slice(i, i + chunkSize);
+    const batch = writeBatch(db);
+    slice.forEach((op) => {
+      batch.set(op.ref, op.data);
+    });
+    await batch.commit();
+  }
+}
+
+/**
+ * Seeds Cloud Firestore once when an Admin signs in on an uninitialized database
+ * (no `/sync_manifest/state` doc yet), or when Admin explicitly resets data.
+ */
+export async function seedInitialFirestoreIfNeeded(
+  session: ResolvedFirebaseSession,
+  payload: SeedSnapshotPayload,
+  forceOverwrite = false
+): Promise<boolean> {
+  if (!session.isAdmin || !session.firebaseUser.emailVerified) return false;
+  const uid = sanitizeId(session.firebaseUser.uid);
+
+  const manifestRef = doc(db, 'sync_manifest', 'state');
+  if (!forceOverwrite) {
+    try {
+      const manifestSnap = await getDoc(manifestRef);
+      if (manifestSnap.exists()) {
+        knownIds.syncManifest = true;
+        return false;
+      }
+    } catch {
+      // Proceed if check fails cleanly
+    }
+  }
+
+  try {
+    // Batch Stage 1: Master Wilayah & Puskesmas (required for cross-collection exists rules)
+    const stage1Ops: BatchWriteOp[] = [];
+
+    payload.kabupatenKota.forEach((kab) => {
+      const docId = sanitizeId(kab.id);
+      stage1Ops.push({
+        ref: doc(db, 'kabupaten_kota', docId),
+        data: { id: docId, ...buildKabupatenFirestoreFields({ ...kab, id: docId }) },
+      });
+      knownIds.kabupatenKota.add(docId);
+    });
+
+    payload.kecamatan.forEach((kec) => {
+      const docId = sanitizeId(kec.id);
+      stage1Ops.push({
+        ref: doc(db, 'wilayah_kecamatan', docId),
+        data: { id: docId, ...buildKecamatanFirestoreFields({ ...kec, id: docId }) },
+      });
+      knownIds.kecamatan.add(docId);
+    });
+
+    payload.puskesmas.forEach((pkm) => {
+      const docId = sanitizeId(pkm.id);
+      stage1Ops.push({
+        ref: doc(db, 'puskesmas', docId),
+        data: { id: docId, ...buildPuskesmasFirestoreFields({ ...pkm, id: docId }) },
+      });
+      knownIds.puskesmas.add(docId);
+    });
+
+    payload.kelurahan.forEach((kel) => {
+      const docId = sanitizeId(kel.id);
+      stage1Ops.push({
+        ref: doc(db, 'wilayah_kelurahan', docId),
+        data: {
+          id: docId,
+          ...buildKelurahanFirestoreFields({ ...kel, id: docId }, true),
+        },
+      });
+      knownIds.kelurahan.add(docId);
+    });
+
+    await commitChunkedBatchSets(stage1Ops);
+
+    // Batch Stage 2: Cases + Public Cases + Media + Officer Roster + Settings + Portal Logos
+    const stage2Ops: BatchWriteOp[] = [];
+
+    payload.cases.forEach((c) => {
+      const docId = sanitizeId(c.id);
+      const caseFields = buildCaseFirestoreUpdatableFields({ ...c, id: docId }, true);
+      stage2Ops.push({
+        ref: doc(db, 'cases', docId),
+        data: {
+          id: docId,
+          noRegister: truncateNonEmpty(c.noRegister, 64, 'DBD-2026-0001'),
+          reportedByUserId: uid,
+          reportedByName: truncateNonEmpty(
+            c.reportedByName || session.profile.displayName || 'Administrator',
+            120,
+            'Administrator'
+          ),
+          ...caseFields,
+          createdAt: serverTimestamp(),
+        },
+      });
+      knownIds.cases.add(docId);
+
+      const pubFields = buildPublicCaseSummaryUpdatableFields(
+        { ...c, id: docId },
+        true
+      );
+      stage2Ops.push({
+        ref: doc(db, 'public_cases', docId),
+        data: {
+          id: docId,
+          reportedByUserId: uid,
+          ...pubFields,
+          createdAt: serverTimestamp(),
+        },
+      });
+      knownIds.publicCases.add(docId);
+    });
+
+    payload.mediaItems.forEach((m) => {
+      const docId = sanitizeId(m.id);
+      stage2Ops.push({
+        ref: doc(db, 'media_items', docId),
+        data: {
+          id: docId,
+          ownerId: uid,
+          ...buildMediaFirestoreFields({ ...m, id: docId }),
+          createdAt: serverTimestamp(),
+        },
+      });
+      knownIds.media.add(docId);
+    });
+
+    payload.accounts.forEach((acc) => {
+      if (acc.id === session.firebaseUser.uid) return;
+      const docId = sanitizeId(acc.id);
+      stage2Ops.push({
+        ref: doc(db, 'officer_accounts', docId),
+        data: {
+          id: docId,
+          ...buildOfficerAccountUpdatableFields(acc),
+        },
+      });
+      knownIds.officerAccounts.add(docId);
+
+      const inviteId = emailToInviteId(acc.email);
+      stage2Ops.push({
+        ref: doc(db, 'account_invites', inviteId),
+        data: {
+          id: inviteId,
+          ...buildAccountInviteUpdatableFields(acc),
+        },
+      });
+      knownIds.accountInvites.add(inviteId);
+    });
+
+    Object.entries(payload.portalLogos).forEach(([scopeKey, imageUrl]) => {
+      const trimmed = truncateBounded(imageUrl, 700_000, '');
+      if (!trimmed) return;
+      const cleanScope = sanitizeId(scopeKey, 'dinkes');
+      stage2Ops.push({
+        ref: doc(db, 'portal_logos', cleanScope),
+        data: {
+          scopeKey: cleanScope,
+          imageUrl: trimmed,
+          updatedByUid: uid,
+          updatedAt: serverTimestamp(),
+        },
+      });
+      knownIds.portalLogos.add(cleanScope);
+    });
+
+    stage2Ops.push({
+      ref: doc(db, 'app_settings', 'global'),
+      data: buildAppSettingsFirestoreFields(payload.systemSettings, uid),
+    });
+    knownIds.appSettings = true;
+
+    await commitChunkedBatchSets(stage2Ops);
+
+    // Stage 3: Finalize Cloud Manifest Singleton
+    await setDoc(manifestRef, {
+      id: 'state',
+      seededVersion: 1,
+      seededByUid: uid,
+      seededAt: serverTimestamp(),
+    });
+    knownIds.syncManifest = true;
+    return true;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'sync_manifest/state');
+  }
+}
+
 export interface FirestoreSyncCallbacks {
+  onCloudInitialized: (initialized: boolean) => void;
   onCases: (items: DbdCase[]) => void;
+  onKabupaten: (items: KabupatenKota[]) => void;
   onPuskesmas: (items: Puskesmas[]) => void;
   onKecamatan: (items: Kecamatan[]) => void;
   onKelurahan: (items: Kelurahan[]) => void;
   onMedia: (items: MediaContentItem[]) => void;
+  onOfficerAccounts: (items: UserAccount[]) => void;
   onSystemSettings: (settings: SystemSettings) => void;
-  onPortalLogos: (patch: Record<string, string>) => void;
+  onPortalLogos: (logos: Record<string, string>) => void;
   onError: (error: Error) => void;
 }
 
@@ -312,153 +1066,55 @@ export function subscribeToFirestoreCollections(
   const pkmId = session.profile.puskesmasId || '';
   const kabId = session.profile.kabupatenKotaId || '';
 
-  const mapCaseDocSnapshot = (
-    docSnap: { id: string; data: () => Record<string, unknown> }
-  ): DbdCase => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const d = docSnap.data() as Record<string, any>;
-    const nowIso = new Date().toISOString();
-    return {
-      id: String(d.id || docSnap.id),
-      noRegister: String(d.noRegister || ''),
-      nik: String(d.nik || ''),
-      namaPasien: String(d.namaPasien || ''),
-      tanggalLahir: d.tanggalLahir ? String(d.tanggalLahir) : undefined,
-      umur: Number(d.umur) || 0,
-      kelompokUsia: d.kelompokUsia || undefined,
-      jenisKelamin: d.jenisKelamin === 'P' ? 'P' : 'L',
-      alamat: String(d.alamat || ''),
-      rtRw: String(d.rtRw || ''),
-      kabupatenKotaId: String(d.kabupatenKotaId || ''),
-      kecamatanId: String(d.kecamatanId || ''),
-      kelurahanId: String(d.kelurahanId || ''),
-      puskesmasId: String(d.puskesmasId || ''),
-      statusPerawatan:
-        d.statusPerawatan === 'Rawat Jalan'
-          ? 'Rawat Jalan'
-          : d.statusPerawatan === 'Rawat Inap'
-            ? 'Rawat Inap'
-            : undefined,
-      tipeFaskesPerawat:
-        d.tipeFaskesPerawat === 'Puskesmas DTP'
-          ? 'Puskesmas DTP'
-          : d.tipeFaskesPerawat === 'Rumah Sakit'
-            ? 'Rumah Sakit'
-            : undefined,
-      faskesPerawatId: d.faskesPerawatId ? String(d.faskesPerawatId) : undefined,
-      faskesPerawat: String(d.faskesPerawat || ''),
-      tanggalSakit: String(d.tanggalSakit || ''),
-      tanggalMasukFaskes: String(d.tanggalMasukFaskes || ''),
-      tanggalLapor: String(d.tanggalLapor || ''),
-      isBackdate: typeof d.isBackdate === 'boolean' ? d.isBackdate : undefined,
-      backdateProposedDate: d.backdateProposedDate
-        ? String(d.backdateProposedDate)
-        : undefined,
-      backdateReason: d.backdateReason ? String(d.backdateReason) : undefined,
-      backdateStatus: d.backdateStatus ? d.backdateStatus : undefined,
-      mingguEpidemiologi: Number(d.mingguEpidemiologi) || 1,
-      tahun: Number(d.tahun) || 2026,
-      caseCategories: Array.isArray(d.caseCategories)
-        ? d.caseCategories
-        : undefined,
-      categoryDiagnoses:
-        d.categoryDiagnoses && typeof d.categoryDiagnoses === 'object'
-          ? d.categoryDiagnoses
-          : undefined,
-      diagnosis: d.diagnosis || 'DBD',
-      lab: {
-        trombosit: Number(d.lab?.trombosit) || 0,
-        hematokrit: Number(d.lab?.hematokrit) || 0,
-        ns1: d.lab?.ns1 || 'Belum Diperiksa',
-        igmIgg: d.lab?.igmIgg || 'Belum Diperiksa',
-        chikungunyaIgm: d.lab?.chikungunyaIgm || undefined,
-        chikungunyaPcr: d.lab?.chikungunyaPcr || undefined,
-        malariaRdt: d.lab?.malariaRdt || undefined,
-        malariaMikroskopis: d.lab?.malariaMikroskopis || undefined,
+  // 0. Sync Manifest Singleton
+  unsubs.push(
+    onSnapshot(
+      doc(db, 'sync_manifest', 'state'),
+      (docSnap) => {
+        knownIds.syncManifest = docSnap.exists();
+        callbacks.onCloudInitialized(docSnap.exists());
       },
-      statusAkhir: d.statusAkhir || 'Dirawat',
-      tanggalAkhirPemantauan: d.tanggalAkhirPemantauan
-        ? String(d.tanggalAkhirPemantauan)
-        : undefined,
-      monitoringStatus:
-        d.monitoringStatus === 'Selesai Pemantauan'
-          ? 'Selesai Pemantauan'
-          : d.monitoringStatus === 'Aktif Dipantau'
-            ? 'Aktif Dipantau'
-            : undefined,
-      monitoringLogs: Array.isArray(d.monitoringLogs)
-        ? d.monitoringLogs
-        : undefined,
-      pe: {
-        statusPe: d.pe?.statusPe === 'Sudah PE' ? 'Sudah PE' : 'Belum PE',
-        tanggalPe: d.pe?.tanggalPe ? String(d.pe.tanggalPe) : undefined,
-        rumahDiperiksa: Number(d.pe?.rumahDiperiksa) || 0,
-        rumahPositifJentik: Number(d.pe?.rumahPositifJentik) || 0,
-        abj: Number(d.pe?.abj) || 0,
-        tindakLanjut: Array.isArray(d.pe?.tindakLanjut)
-          ? d.pe.tindakLanjut
-          : [],
-        kepalaKeluarga: d.pe?.kepalaKeluarga
-          ? String(d.pe.kepalaKeluarga)
-          : undefined,
-        noKk: d.pe?.noKk ? String(d.pe.noKk) : undefined,
-        noKkBelumDiketahui:
-          typeof d.pe?.noKkBelumDiketahui === 'boolean'
-            ? d.pe.noKkBelumDiketahui
-            : undefined,
-        petugasPe: d.pe?.petugasPe ? String(d.pe.petugasPe) : undefined,
-        jumlahPenderitaDemam:
-          d.pe?.jumlahPenderitaDemam !== undefined
-            ? Number(d.pe.jumlahPenderitaDemam)
-            : undefined,
-        jumlahSuspekTambahan:
-          d.pe?.jumlahSuspekTambahan !== undefined
-            ? Number(d.pe.jumlahSuspekTambahan)
-            : undefined,
-        kontainerDiperiksa:
-          d.pe?.kontainerDiperiksa !== undefined
-            ? Number(d.pe.kontainerDiperiksa)
-            : undefined,
-        kontainerPositif:
-          d.pe?.kontainerPositif !== undefined
-            ? Number(d.pe.kontainerPositif)
-            : undefined,
-        hi: d.pe?.hi !== undefined ? Number(d.pe.hi) : undefined,
-        ci: d.pe?.ci !== undefined ? Number(d.pe.ci) : undefined,
-        bi: d.pe?.bi !== undefined ? Number(d.pe.bi) : undefined,
-        jenisTpaPositif: Array.isArray(d.pe?.jenisTpaPositif)
-          ? d.pe.jenisTpaPositif
-          : undefined,
-        daftarSuspek: Array.isArray(d.pe?.daftarSuspek)
-          ? d.pe.daftarSuspek
-          : undefined,
-        daftarRumah: Array.isArray(d.pe?.daftarRumah)
-          ? d.pe.daftarRumah
-          : undefined,
-        kesimpulanPe: d.pe?.kesimpulanPe
-          ? String(d.pe.kesimpulanPe)
-          : undefined,
-      },
-      verificationStatus: d.verificationStatus || 'Menunggu Verifikasi',
-      verificationNote: d.verificationNote
-        ? String(d.verificationNote)
-        : undefined,
-      verifiedBy: d.verifiedBy ? String(d.verifiedBy) : undefined,
-      verifiedAt: d.verifiedAt ? String(d.verifiedAt) : undefined,
-      isKlbFlag: Boolean(d.isKlbFlag),
-      reportedByUserId: String(d.reportedByUserId || ''),
-      reportedByName: String(d.reportedByName || ''),
-      catatan: d.catatan ? String(d.catatan) : undefined,
-      createdAt: timestampToIso(d.createdAt, nowIso),
-      updatedAt: timestampToIso(d.updatedAt, nowIso),
-    };
-  };
+      (err) => reportAsyncError(err, OperationType.GET, 'sync_manifest/state')
+    )
+  );
 
   // 1. Surveillance Cases (Bounded query matching security rules)
-  if (session.isAdmin || pkmId || session.profile.role === 'rumah_sakit') {
-    const casesQuery = session.isAdmin
-      ? query(collection(db, 'cases'), orderBy('updatedAt', 'desc'), limit(250))
-      : session.profile.role === 'rumah_sakit'
+  if (session.isAdmin) {
+    const casesQuery = query(
+      collection(db, 'cases'),
+      orderBy('updatedAt', 'desc'),
+      limit(250)
+    );
+    unsubs.push(
+      onSnapshot(
+        casesQuery,
+        (snapshot) => {
+          const nextIds = new Set<string>();
+          const items: DbdCase[] = snapshot.docs.map((docSnap) => {
+            nextIds.add(docSnap.id);
+            return mapCaseDocSnapshot(docSnap.id, docSnap.data());
+          });
+          knownIds.cases = nextIds;
+          if (knownIds.syncManifest || items.length > 0) {
+            callbacks.onCases(items);
+          }
+        },
+        (err) => reportAsyncError(err, OperationType.LIST, 'cases')
+      )
+    );
+  } else if (pkmId || session.profile.role === 'rumah_sakit') {
+    const primaryMap = new Map<string, DbdCase>();
+    const referredMap = new Map<string, DbdCase>();
+    const emitCombinedScopedCases = () => {
+      const combined = new Map<string, DbdCase>();
+      primaryMap.forEach((v, k) => combined.set(k, v));
+      referredMap.forEach((v, k) => combined.set(k, v));
+      knownIds.cases = new Set(combined.keys());
+      callbacks.onCases(Array.from(combined.values()));
+    };
+
+    const primaryQuery =
+      session.profile.role === 'rumah_sakit'
         ? query(
             collection(db, 'cases'),
             where('reportedByUserId', '==', session.firebaseUser.uid),
@@ -469,23 +1125,25 @@ export function subscribeToFirestoreCollections(
             where('puskesmasId', '==', pkmId),
             limit(250)
           );
+
     unsubs.push(
       onSnapshot(
-        casesQuery,
+        primaryQuery,
         (snapshot) => {
-          const items: DbdCase[] = snapshot.docs.map((docSnap) => {
-            knownIds.cases.add(docSnap.id);
-            return mapCaseDocSnapshot(docSnap);
+          primaryMap.clear();
+          snapshot.docs.forEach((docSnap) => {
+            primaryMap.set(
+              docSnap.id,
+              mapCaseDocSnapshot(docSnap.id, docSnap.data())
+            );
           });
-          if (items.length > 0) {
-            callbacks.onCases(items);
-          }
+          emitCombinedScopedCases();
         },
         (err) => reportAsyncError(err, OperationType.LIST, 'cases')
       )
     );
 
-    if (!session.isAdmin && pkmId) {
+    if (pkmId) {
       const referredCasesQuery = query(
         collection(db, 'cases'),
         where('faskesPerawatId', '==', pkmId),
@@ -495,13 +1153,14 @@ export function subscribeToFirestoreCollections(
         onSnapshot(
           referredCasesQuery,
           (snapshot) => {
-            const items: DbdCase[] = snapshot.docs.map((docSnap) => {
-              knownIds.cases.add(docSnap.id);
-              return mapCaseDocSnapshot(docSnap);
+            referredMap.clear();
+            snapshot.docs.forEach((docSnap) => {
+              referredMap.set(
+                docSnap.id,
+                mapCaseDocSnapshot(docSnap.id, docSnap.data())
+              );
             });
-            if (items.length > 0) {
-              callbacks.onCases(items);
-            }
+            emitCombinedScopedCases();
           },
           (err) => reportAsyncError(err, OperationType.LIST, 'cases/referred')
         )
@@ -524,20 +1183,10 @@ export function subscribeToFirestoreCollections(
         const nextIds = new Set<string>();
         const items: MediaContentItem[] = snapshot.docs.map((docSnap) => {
           nextIds.add(docSnap.id);
-          const d = docSnap.data();
-          return {
-            id: String(d.id || docSnap.id),
-            type: d.type === 'berita' ? 'berita' : 'program',
-            title: String(d.title || ''),
-            subtitle: String(d.subtitle || ''),
-            description: String(d.description || ''),
-            imageUrl: String(d.imageUrl || ''),
-            date: String(d.date || ''),
-            author: String(d.author || ''),
-          };
+          return mapMediaDoc(docSnap.id, docSnap.data());
         });
         knownIds.media = nextIds;
-        if (items.length > 0) {
+        if (knownIds.syncManifest || items.length > 0) {
           callbacks.onMedia(items);
         }
       },
@@ -545,79 +1194,65 @@ export function subscribeToFirestoreCollections(
     )
   );
 
-  // 3. Puskesmas Master Units
-  if (session.isAdmin) {
+  // 3. Puskesmas & RS Master Units
+  if (session.isAdmin || kabId || pkmId) {
+    const pkmQuery = session.isAdmin
+      ? query(collection(db, 'puskesmas'), limit(150))
+      : kabId
+        ? query(
+            collection(db, 'puskesmas'),
+            where('kabupatenKotaId', '==', kabId),
+            limit(150)
+          )
+        : query(collection(db, 'puskesmas'), where('id', '==', pkmId), limit(10));
     unsubs.push(
       onSnapshot(
-        query(collection(db, 'puskesmas'), limit(150)),
+        pkmQuery,
         (snapshot) => {
           const nextIds = new Set<string>();
           const items: Puskesmas[] = snapshot.docs.map((docSnap) => {
             nextIds.add(docSnap.id);
-            const d = docSnap.data();
-            return {
-              id: String(d.id || docSnap.id),
-              code: String(d.code || ''),
-              kodeKemenkes: d.kodeKemenkes ? String(d.kodeKemenkes) : undefined,
-              name: String(d.name || ''),
-              kabupatenKotaId: String(d.kabupatenKotaId || ''),
-              kecamatanId: String(d.kecamatanId || ''),
-              address: String(d.address || '-'),
-              kepalaPuskesmas: String(d.kepalaPuskesmas || '-'),
-              nipKepalaPuskesmas: d.nipKepalaPuskesmas
-                ? String(d.nipKepalaPuskesmas)
-                : undefined,
-              kategori: d.kategori ? String(d.kategori) : undefined,
-              phone: d.phone ? String(d.phone) : undefined,
-              emailUnit: d.emailUnit ? String(d.emailUnit) : undefined,
-              facilityType: d.facilityType === 'rs_klinik' ? 'rs_klinik' : 'puskesmas',
-            };
+            return mapPuskesmasDoc(docSnap.id, docSnap.data());
           });
           knownIds.puskesmas = nextIds;
-          if (items.length > 0) {
+          if (knownIds.syncManifest || items.length > 0) {
             callbacks.onPuskesmas(items);
           }
         },
         (err) => reportAsyncError(err, OperationType.LIST, 'puskesmas')
       )
     );
-  } else if (pkmId) {
+  }
+
+  // 4. Wilayah Kabupaten / Kota
+  if (session.isAdmin || kabId) {
+    const kabQuery = session.isAdmin
+      ? query(collection(db, 'kabupaten_kota'), limit(50))
+      : query(
+          collection(db, 'kabupaten_kota'),
+          where('id', '==', kabId),
+          limit(10)
+        );
     unsubs.push(
       onSnapshot(
-        query(collection(db, 'puskesmas'), where('id', '==', pkmId), limit(1)),
+        kabQuery,
         (snapshot) => {
-          const items: Puskesmas[] = [];
-          snapshot.docs.forEach((docSnap) => {
-            knownIds.puskesmas.add(docSnap.id);
-            const d = docSnap.data();
-            items.push({
-              id: String(d.id || docSnap.id),
-              code: String(d.code || ''),
-              kodeKemenkes: d.kodeKemenkes ? String(d.kodeKemenkes) : undefined,
-              name: String(d.name || ''),
-              kabupatenKotaId: String(d.kabupatenKotaId || ''),
-              kecamatanId: String(d.kecamatanId || ''),
-              address: String(d.address || '-'),
-              kepalaPuskesmas: String(d.kepalaPuskesmas || '-'),
-              nipKepalaPuskesmas: d.nipKepalaPuskesmas
-                ? String(d.nipKepalaPuskesmas)
-                : undefined,
-              kategori: d.kategori ? String(d.kategori) : undefined,
-              phone: d.phone ? String(d.phone) : undefined,
-              emailUnit: d.emailUnit ? String(d.emailUnit) : undefined,
-              facilityType: d.facilityType === 'rs_klinik' ? 'rs_klinik' : 'puskesmas',
-            });
+          const nextIds = new Set<string>();
+          const items: KabupatenKota[] = snapshot.docs.map((docSnap) => {
+            nextIds.add(docSnap.id);
+            return mapKabupatenDoc(docSnap.id, docSnap.data());
           });
+          knownIds.kabupatenKota = nextIds;
           if (items.length > 0) {
-            callbacks.onPuskesmas(items);
+            callbacks.onKabupaten(items);
           }
         },
-        (err) => reportAsyncError(err, OperationType.LIST, `puskesmas/${pkmId}`)
+        (err) => reportAsyncError(err, OperationType.LIST, 'kabupaten_kota')
       )
     );
   }
 
-  // 4. Wilayah Kecamatan
+  // 5. Wilayah Kecamatan
   if (session.isAdmin || kabId) {
     const kecQuery = session.isAdmin
       ? query(collection(db, 'wilayah_kecamatan'), limit(100))
@@ -633,17 +1268,10 @@ export function subscribeToFirestoreCollections(
           const nextIds = new Set<string>();
           const items: Kecamatan[] = snapshot.docs.map((docSnap) => {
             nextIds.add(docSnap.id);
-            const d = docSnap.data();
-            return {
-              id: String(d.id || docSnap.id),
-              code: String(d.code || ''),
-              name: String(d.name || ''),
-              kabupatenKotaId: String(d.kabupatenKotaId || ''),
-              population: Number(d.population) || 0,
-            };
+            return mapKecamatanDoc(docSnap.id, docSnap.data());
           });
           knownIds.kecamatan = nextIds;
-          if (items.length > 0) {
+          if (knownIds.syncManifest || items.length > 0) {
             callbacks.onKecamatan(items);
           }
         },
@@ -652,7 +1280,7 @@ export function subscribeToFirestoreCollections(
     );
   }
 
-  // 5. Wilayah Kelurahan / Desa
+  // 6. Wilayah Kelurahan / Desa
   if (session.isAdmin || kabId || pkmId) {
     const kelQuery = session.isAdmin
       ? query(collection(db, 'wilayah_kelurahan'), limit(500))
@@ -674,23 +1302,10 @@ export function subscribeToFirestoreCollections(
           const nextIds = new Set<string>();
           const items: Kelurahan[] = snapshot.docs.map((docSnap) => {
             nextIds.add(docSnap.id);
-            const d = docSnap.data();
-            return {
-              id: String(d.id || docSnap.id),
-              code: String(d.code || ''),
-              name: String(d.name || ''),
-              jenis: d.jenis === 'Kelurahan' ? 'Kelurahan' : 'Desa',
-              provinsiCode: d.provinsiCode ? String(d.provinsiCode) : undefined,
-              provinsiName: d.provinsiName ? String(d.provinsiName) : undefined,
-              kabupatenKotaId: String(d.kabupatenKotaId || ''),
-              kecamatanId: String(d.kecamatanId || ''),
-              puskesmasId: String(d.puskesmasId || ''),
-              population: Number(d.population) || 0,
-              sasaran: d.sasaran !== undefined ? Number(d.sasaran) : undefined,
-            };
+            return mapKelurahanDoc(docSnap.id, docSnap.data());
           });
           knownIds.kelurahan = nextIds;
-          if (items.length > 0) {
+          if (knownIds.syncManifest || items.length > 0) {
             callbacks.onKelurahan(items);
           }
         },
@@ -699,7 +1314,28 @@ export function subscribeToFirestoreCollections(
     );
   }
 
-  // 6. Global App Settings
+  // 7. Officer Roster (Admin Only)
+  if (session.isAdmin) {
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'officer_accounts'), limit(200)),
+        (snapshot) => {
+          const nextIds = new Set<string>();
+          const items: UserAccount[] = snapshot.docs.map((docSnap) => {
+            nextIds.add(docSnap.id);
+            return mapOfficerAccountDoc(docSnap.id, docSnap.data());
+          });
+          knownIds.officerAccounts = nextIds;
+          if (knownIds.syncManifest || items.length > 0) {
+            callbacks.onOfficerAccounts(items);
+          }
+        },
+        (err) => reportAsyncError(err, OperationType.LIST, 'officer_accounts')
+      )
+    );
+  }
+
+  // 8. Global App Settings Singleton
   unsubs.push(
     onSnapshot(
       doc(db, 'app_settings', 'global'),
@@ -714,33 +1350,28 @@ export function subscribeToFirestoreCollections(
     )
   );
 
-  // 7. Scoped Portal Logos
-  const logoKeysToWatch = session.isAdmin
-    ? ['dinkes', 'puskesmas-default', 'rs-default']
-    : session.profile.role === 'rumah_sakit'
-      ? Array.from(new Set(['rs-default', pkmId].filter(Boolean)))
-      : Array.from(new Set(['puskesmas-default', pkmId].filter(Boolean)));
-
-  logoKeysToWatch.forEach((scopeKey) => {
-    unsubs.push(
-      onSnapshot(
-        doc(db, 'portal_logos', scopeKey),
-        (docSnap) => {
-          if (docSnap.exists()) {
-            knownIds.portalLogos.add(scopeKey);
-            const d = docSnap.data();
-            if (typeof d.imageUrl === 'string' && d.imageUrl) {
-              callbacks.onPortalLogos({ [scopeKey]: d.imageUrl });
-            }
-          } else {
-            knownIds.portalLogos.delete(scopeKey);
+  // 9. Portal Header Logos (all unit & default logos)
+  unsubs.push(
+    onSnapshot(
+      query(collection(db, 'portal_logos'), limit(150)),
+      (snapshot) => {
+        const nextIds = new Set<string>();
+        const logos: Record<string, string> = {};
+        snapshot.docs.forEach((docSnap) => {
+          nextIds.add(docSnap.id);
+          const d = docSnap.data();
+          if (typeof d.imageUrl === 'string' && d.imageUrl) {
+            logos[String(d.scopeKey || docSnap.id)] = d.imageUrl;
           }
-        },
-        (err) =>
-          reportAsyncError(err, OperationType.GET, `portal_logos/${scopeKey}`)
-      )
-    );
-  });
+        });
+        knownIds.portalLogos = nextIds;
+        if (knownIds.syncManifest || Object.keys(logos).length > 0) {
+          callbacks.onPortalLogos(logos);
+        }
+      },
+      (err) => reportAsyncError(err, OperationType.LIST, 'portal_logos')
+    )
+  );
 
   return () => {
     unsubs.forEach((unsub) => unsub());
@@ -779,6 +1410,26 @@ export async function deletePuskesmasFromFirestore(pkmId: string): Promise<void>
     knownIds.puskesmas.delete(docId);
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `puskesmas/${docId}`);
+  }
+}
+
+export async function persistKabupatenToFirestore(
+  kab: KabupatenKota,
+  forceCreate = false
+): Promise<void> {
+  if (!isFirebaseWriteReady()) return;
+  const docId = sanitizeId(kab.id);
+  const ref = doc(db, 'kabupaten_kota', docId);
+  const fields = buildKabupatenFirestoreFields({ ...kab, id: docId });
+  try {
+    if (!forceCreate && knownIds.kabupatenKota.has(docId)) {
+      await updateDoc(ref, fields);
+    } else {
+      await setDoc(ref, { id: docId, ...fields });
+      knownIds.kabupatenKota.add(docId);
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `kabupaten_kota/${docId}`);
   }
 }
 
@@ -847,35 +1498,128 @@ export async function persistCaseToFirestore(
 ): Promise<void> {
   if (!isFirebaseWriteReady() || !auth.currentUser) return;
   const docId = sanitizeId(item.id);
-  const ref = doc(db, 'cases', docId);
+  const caseRef = doc(db, 'cases', docId);
+  const publicRef = doc(db, 'public_cases', docId);
 
-  if (isAdminActor && relatedPuskesmas && !knownIds.puskesmas.has(relatedPuskesmas.id)) {
+  if (
+    isAdminActor &&
+    relatedPuskesmas &&
+    !knownIds.puskesmas.has(relatedPuskesmas.id)
+  ) {
     await persistPuskesmasToFirestore(relatedPuskesmas, true);
   }
 
+  const caseUpdatable = buildCaseFirestoreUpdatableFields(
+    { ...item, id: docId },
+    isAdminActor
+  );
+  const publicUpdatable = buildPublicCaseSummaryUpdatableFields(
+    { ...item, id: docId },
+    isAdminActor
+  );
+
   try {
+    const batch = writeBatch(db);
     if (!forceCreate && knownIds.cases.has(docId)) {
-      await updateDoc(
-        ref,
-        buildCaseFirestoreUpdatableFields({ ...item, id: docId }, isAdminActor)
-      );
+      batch.update(caseRef, caseUpdatable);
+      if (knownIds.publicCases.has(docId)) {
+        batch.update(publicRef, publicUpdatable);
+      } else {
+        batch.set(publicRef, {
+          id: docId,
+          reportedByUserId: sanitizeId(
+            item.reportedByUserId || auth.currentUser.uid
+          ),
+          ...publicUpdatable,
+          createdAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+      knownIds.publicCases.add(docId);
     } else {
-      await setDoc(ref, {
+      const uid = sanitizeId(auth.currentUser.uid);
+      batch.set(caseRef, {
         id: docId,
         noRegister: truncateNonEmpty(item.noRegister, 64, 'DBD-2026-0001'),
-        reportedByUserId: sanitizeId(auth.currentUser.uid),
+        reportedByUserId: uid,
         reportedByName: truncateNonEmpty(
           item.reportedByName || auth.currentUser.displayName || 'Petugas',
           120,
           'Petugas'
         ),
-        ...buildCaseFirestoreUpdatableFields({ ...item, id: docId }, isAdminActor),
+        ...caseUpdatable,
         createdAt: serverTimestamp(),
       });
+      batch.set(publicRef, {
+        id: docId,
+        reportedByUserId: uid,
+        ...publicUpdatable,
+        createdAt: serverTimestamp(),
+      });
+      await batch.commit();
       knownIds.cases.add(docId);
+      knownIds.publicCases.add(docId);
     }
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `cases/${docId}`);
+  }
+}
+
+export async function persistCaseMonitoringToFirestore(
+  item: DbdCase
+): Promise<void> {
+  if (!isFirebaseWriteReady() || !auth.currentUser) return;
+  const docId = sanitizeId(item.id);
+  const caseRef = doc(db, 'cases', docId);
+  const publicRef = doc(db, 'public_cases', docId);
+
+  const monitoringLogs = (item.monitoringLogs ?? []).slice(0, 60).map((log, idx) => ({
+    id: sanitizeId(log.id || `mon-${idx}`, `mon-${idx}`),
+    tanggalPantau: truncateNonEmpty(log.tanggalPantau, 20, '2026-01-01'),
+    hariKe: clampNumber(log.hariKe, 1, 365, idx + 1),
+    suhuTubuh: clampNumber(log.suhuTubuh, 30, 45, 37),
+    ...(log.trombosit !== undefined
+      ? { trombosit: clampNumber(log.trombosit, 0, 2_000_000, 0) }
+      : {}),
+    kondisiKlinis: (['Membaik', 'Stabil', 'Perlu Perhatian', 'Kritis'].includes(
+      log.kondisiKlinis
+    )
+      ? log.kondisiKlinis
+      : 'Stabil') as 'Membaik' | 'Stabil' | 'Perlu Perhatian' | 'Kritis',
+    catatan: truncateBounded(log.catatan, 300, ''),
+    petugasNama: truncateNonEmpty(log.petugasNama, 120, 'Petugas'),
+    createdAt: truncateNonEmpty(log.createdAt, 40, new Date().toISOString()),
+  }));
+
+  const statusAkhir = (['Dirawat', 'Sembuh', 'Meninggal'].includes(item.statusAkhir)
+    ? item.statusAkhir
+    : 'Dirawat') as DbdCase['statusAkhir'];
+
+  const monitoringStatus =
+    item.monitoringStatus === 'Selesai Pemantauan' ||
+    item.monitoringStatus === 'Selesai Perawatan' ||
+    statusAkhir !== 'Dirawat'
+      ? ('Selesai Pemantauan' as const)
+      : ('Aktif Dipantau' as const);
+
+  try {
+    const batch = writeBatch(db);
+    batch.update(caseRef, {
+      monitoringLogs,
+      monitoringStatus,
+      statusAkhir,
+      tanggalAkhirPemantauan: truncateBounded(item.tanggalAkhirPemantauan, 20, ''),
+      updatedAt: serverTimestamp(),
+    });
+    if (knownIds.publicCases.has(docId)) {
+      batch.update(publicRef, {
+        statusAkhir,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `cases/${docId}/monitoring`);
   }
 }
 
@@ -883,8 +1627,20 @@ export async function deleteCaseFromFirestore(caseId: string): Promise<void> {
   if (!isFirebaseWriteReady()) return;
   const docId = sanitizeId(caseId);
   try {
-    await deleteDoc(doc(db, 'cases', docId));
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'cases', docId));
+    if (knownIds.publicCases.has(docId)) {
+      batch.delete(doc(db, 'public_cases', docId));
+    } else {
+      // Check once in case public_cases doc exists from a prior session
+      const pubSnap = await getDoc(doc(db, 'public_cases', docId)).catch(() => null);
+      if (pubSnap?.exists()) {
+        batch.delete(doc(db, 'public_cases', docId));
+      }
+    }
+    await batch.commit();
     knownIds.cases.delete(docId);
+    knownIds.publicCases.delete(docId);
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `cases/${docId}`);
   }
@@ -926,28 +1682,98 @@ export async function deleteMediaFromFirestore(mediaId: string): Promise<void> {
   }
 }
 
+export async function persistOfficerAccountAndInviteToFirestore(
+  acc: UserAccount,
+  prevEmail?: string,
+  forceCreate = false
+): Promise<void> {
+  if (!isFirebaseWriteReady()) return;
+  const docId = sanitizeId(acc.id);
+  const inviteId = emailToInviteId(acc.email);
+  const oldInviteId = prevEmail ? emailToInviteId(prevEmail) : '';
+
+  const accountRef = doc(db, 'officer_accounts', docId);
+  const inviteRef = doc(db, 'account_invites', inviteId);
+  const accountFields = buildOfficerAccountUpdatableFields(acc);
+  const inviteFields = buildAccountInviteUpdatableFields(acc);
+
+  try {
+    const batch = writeBatch(db);
+    if (!forceCreate && knownIds.officerAccounts.has(docId)) {
+      batch.update(accountRef, accountFields);
+    } else {
+      batch.set(accountRef, { id: docId, ...accountFields });
+    }
+    if (!forceCreate && knownIds.accountInvites.has(inviteId)) {
+      batch.update(inviteRef, inviteFields);
+    } else {
+      batch.set(inviteRef, { id: inviteId, ...inviteFields });
+    }
+    if (oldInviteId && oldInviteId !== inviteId && knownIds.accountInvites.has(oldInviteId)) {
+      batch.delete(doc(db, 'account_invites', oldInviteId));
+      knownIds.accountInvites.delete(oldInviteId);
+    }
+    await batch.commit();
+    knownIds.officerAccounts.add(docId);
+    knownIds.accountInvites.add(inviteId);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `officer_accounts/${docId}`);
+  }
+}
+
+export async function deleteOfficerAccountAndInviteFromFirestore(
+  accounts: UserAccount[]
+): Promise<void> {
+  if (!isFirebaseWriteReady() || accounts.length === 0) return;
+  try {
+    const batch = writeBatch(db);
+    accounts.forEach((acc) => {
+      const docId = sanitizeId(acc.id);
+      const inviteId = emailToInviteId(acc.email);
+      batch.delete(doc(db, 'officer_accounts', docId));
+      batch.delete(doc(db, 'account_invites', inviteId));
+      knownIds.officerAccounts.delete(docId);
+      knownIds.accountInvites.delete(inviteId);
+    });
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, 'officer_accounts');
+  }
+}
+
 let settingsDebounceTimer: number | null = null;
+
+export async function persistAppSettingsNow(
+  settings: SystemSettings
+): Promise<void> {
+  if (!isFirebaseWriteReady() || !auth.currentUser) return;
+  if (settingsDebounceTimer !== null) {
+    window.clearTimeout(settingsDebounceTimer);
+    settingsDebounceTimer = null;
+  }
+  const ref = doc(db, 'app_settings', 'global');
+  const fields = buildAppSettingsFirestoreFields(settings, auth.currentUser.uid);
+  try {
+    if (knownIds.appSettings) {
+      await updateDoc(ref, fields);
+    } else {
+      await setDoc(ref, fields);
+      knownIds.appSettings = true;
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'app_settings/global');
+  }
+}
 
 export function persistAppSettingsDebounced(settings: SystemSettings): void {
   if (!isFirebaseWriteReady() || !auth.currentUser) return;
   if (settingsDebounceTimer !== null) {
     window.clearTimeout(settingsDebounceTimer);
   }
-  const uid = auth.currentUser.uid;
   settingsDebounceTimer = window.setTimeout(() => {
     settingsDebounceTimer = null;
-    if (!isFirebaseWriteReady()) return;
-    const ref = doc(db, 'app_settings', 'global');
-    const fields = buildAppSettingsFirestoreFields(settings, uid);
-    const op = knownIds.appSettings ? updateDoc(ref, fields) : setDoc(ref, fields);
-    op.then(() => {
-      knownIds.appSettings = true;
-    }).catch((err) => {
-      try {
-        handleFirestoreError(err, OperationType.WRITE, 'app_settings/global');
-      } catch {
-        // Logged via handleFirestoreError
-      }
+    void persistAppSettingsNow(settings).catch(() => {
+      // Logged via handleFirestoreError
     });
   }, 600);
 }

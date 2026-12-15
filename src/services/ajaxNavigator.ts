@@ -139,15 +139,15 @@ const FALLBACK_PUBLIC: Record<
 > = {
   dasboard: {
     id: 'dasboard',
-    title: 'Peta Sebaran Kasus DBD/Chikungunya di Kabupaten Garut',
+    title: 'Peta Sebaran Kasus Dengue, Chikungunya & Malaria di Kabupaten Garut',
     subtitle:
-      'Visualisasi Target dan Capaian Program serta Peta Sebaran Kasus DBD/Chikungunya Kabupaten Garut dengan 67 Puskesmas.',
+      'Visualisasi Target dan Capaian Program serta Peta Sebaran Wilayah Puskesmas dan Rumah Sakit Kabupaten Garut.',
   },
   standar: {
     id: 'standar',
-    title: 'Standar Indikator Program DBD Kemenkes',
+    title: 'Standar Program Pengendalian DBD, Chikungunya & Malaria',
     subtitle:
-      'Acuan baku nasional Incidence Rate, Case Fatality Rate, Angka Bebas Jentik, dan respon PE 1x24 jam.',
+      'Acuan indikator program DBD, Chikungunya, dan Malaria Kementerian Kesehatan RI.',
   },
   program: {
     id: 'program',
@@ -185,6 +185,10 @@ export async function navigateModuleAjax(
       signal,
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      throw new Error('Non-JSON response');
+    }
     const data = (await res.json()) as {
       ok: boolean;
       module?: AjaxNavPayload;
@@ -250,6 +254,10 @@ export async function navigatePublicSectionAjax(
       signal,
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      throw new Error('Non-JSON response');
+    }
     const data = (await res.json()) as {
       ok: boolean;
       section?: AjaxPublicPayload;

@@ -222,15 +222,18 @@ export function CaseFormModal({
     );
   }, [puskesmasList]);
 
-  // Filter RS & Klinik
+  // Filter RS & Klinik (gunakan facilityType dan batas kata agar nama seperti Puskesmas Kersamenak tidak ikut masuk)
   const rumahSakitList = useMemo(() => {
-    return puskesmasList.filter(
-      (p) =>
-        p.facilityType === 'rs_klinik' ||
-        p.name.toUpperCase().includes('RS') ||
-        p.name.toUpperCase().includes('RUMAH SAKIT') ||
-        p.name.toUpperCase().includes('KLINIK')
-    );
+    return puskesmasList.filter((p) => {
+      if (p.facilityType === 'rs_klinik') return true;
+      if (p.facilityType === 'puskesmas') return false;
+      const name = p.name.trim();
+      const kat = p.kategori?.trim() || '';
+      return (
+        /\b(rs|rsu|rsud|rsia|rsup|rumah sakit|klinik)\b/i.test(name) ||
+        /\b(rs|rsu|rsud|rsia|rsup|rumah sakit|klinik)\b/i.test(kat)
+      );
+    });
   }, [puskesmasList]);
 
   useEffect(() => {

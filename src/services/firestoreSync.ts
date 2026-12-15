@@ -929,6 +929,49 @@ export async function seedInitialFirestoreIfNeeded(
     handleFirestoreError(err, OperationType.WRITE, 'seed_stage1');
   }
 
+  // Client-side mirror of isValidDbdCase rule checks (zero PII returned in diagnostic string)
+  const diagnoseCasePayloadViolation = (
+    d: Record<string, unknown>,
+    expectedId: string,
+    expectedUid: string
+  ): string => {
+    const idRe = /^[a-zA-Z0-9_-]+$/;
+    const optIdRe = /^[a-zA-Z0-9_-]*$/;
+    const checks: Array<[string, boolean]> = [
+      ['id_match', d.id === expectedId && typeof d.id === 'string' && idRe.test(d.id)],
+      ['uid_match', d.reportedByUserId === expectedUid && typeof d.reportedByUserId === 'string' && idRe.test(d.reportedByUserId)],
+      ['noReg', typeof d.noRegister === 'string' && d.noRegister.length >= 1 && d.noRegister.length <= 64],
+      ['nik', typeof d.nik === 'string' && d.nik.length >= 1 && d.nik.length <= 32],
+      ['nama', typeof d.namaPasien === 'string' && d.namaPasien.length >= 1 && d.namaPasien.length <= 120],
+      ['jk', d.jenisKelamin === 'L' || d.jenisKelamin === 'P'],
+      ['umur', typeof d.umur === 'number' && d.umur >= 0 && d.umur <= 150],
+      ['alamat', typeof d.alamat === 'string' && d.alamat.length >= 1 && d.alamat.length <= 300],
+      ['kab', typeof d.kabupatenKotaId === 'string' && idRe.test(d.kabupatenKotaId)],
+      ['kec', typeof d.kecamatanId === 'string' && idRe.test(d.kecamatanId)],
+      ['kel', typeof d.kelurahanId === 'string' && idRe.test(d.kelurahanId)],
+      ['pkm', typeof d.puskesmasId === 'string' && idRe.test(d.puskesmasId)],
+      ['faskesId', d.faskesPerawatId === undefined || (typeof d.faskesPerawatId === 'string' && optIdRe.test(d.faskesPerawatId))],
+      ['faskes', typeof d.faskesPerawat === 'string' && d.faskesPerawat.length >= 1 && d.faskesPerawat.length <= 160],
+      ['tglSakit', typeof d.tanggalSakit === 'string' && d.tanggalSakit.length >= 8 && d.tanggalSakit.length <= 20],
+      ['tglMasuk', typeof d.tanggalMasukFaskes === 'string' && d.tanggalMasukFaskes.length >= 8 && d.tanggalMasukFaskes.length <= 20],
+      ['tglLapor', typeof d.tanggalLapor === 'string' && d.tanggalLapor.length >= 8 && d.tanggalLapor.length <= 20],
+      ['epi', typeof d.mingguEpidemiologi === 'number' && d.mingguEpidemiologi >= 1 && d.mingguEpidemiologi <= 53],
+      ['tahun', typeof d.tahun === 'number' && d.tahun >= 2000 && d.tahun <= 2100],
+      ['diag', ['DD', 'DBD', 'SSD', 'Suspek'].includes(String(d.diagnosis))],
+      ['statusAkhir', ['Dirawat', 'Sembuh', 'Meninggal'].includes(String(d.statusAkhir))],
+      ['verif', ['Menunggu Verifikasi', 'Terverifikasi', 'Perlu Revisi'].includes(String(d.verificationStatus))],
+      ['repName', typeof d.reportedByName === 'string' && d.reportedByName.length >= 1 && d.reportedByName.length <= 120],
+      ['catatan', typeof d.catatan === 'string' && d.catatan.length <= 500],
+      ['verNote', typeof d.verificationNote === 'string' && d.verificationNote.length <= 500],
+      ['verBy', typeof d.verifiedBy === 'string' && d.verifiedBy.length <= 120],
+      ['verAt', typeof d.verifiedAt === 'string' && d.verifiedAt.length <= 32],
+      ['cat', Array.isArray(d.caseCategories) && d.caseCategories.length <= 3 && d.caseCategories.every((x) => ['Dengue', 'Chikungunya', 'Malaria'].includes(String(x)))],
+      ['pe', typeof d.pe === 'object' && d.pe !== null && Array.isArray((d.pe as Record<string, unknown>).tindakLanjut) && ((d.pe as Record<string, unknown>).tindakLanjut as unknown[]).every((t) => ['PSN 3M Plus', 'Larvasidasi', 'Fogging Fokus', 'Penyuluhan'].includes(String(t)))],
+    ];
+    const failed = checks.filter(([, ok]) => !ok).map(([name]) => name);
+    return failed.length > 0 ? failed.join(',') : 'none';
+  };
+
   // Batch Stage 2: Commit each collection in small deduplicated batches for clear diagnostics & rule-budget safety
   const commitStage2Collection = async (
     label: string,
@@ -938,6 +981,8 @@ export async function seedInitialFirestoreIfNeeded(
     try {
       await commitChunkedBatchSets(ops, 10);
     } catch {
+      const updateCount = ops.filter((o) => o.mode === 'update').length;
+      const setCount = ops.length - updateCount;
       // Fall back to per-document execution to auto-repair legacy update conflicts or pinpoint exact failing docId
       for (const op of ops) {
         const opId = op.docId || op.ref.id;
@@ -962,10 +1007,32 @@ export async function seedInitialFirestoreIfNeeded(
               );
             }
           }
+          let existsOnServer = false;
+          if (opMode === 'set') {
+            const snap = await getDoc(op.ref).catch(() => null);
+            existsOnServer = Boolean(snap?.exists());
+            if (existsOnServer) {
+              try {
+                await deleteDoc(op.ref);
+                await setDoc(op.ref, op.data);
+                continue;
+              } catch (recreateErr) {
+                handleFirestoreError(
+                  recreateErr,
+                  OperationType.WRITE,
+                  `seed_stage2/${label}/${opId}:recreate`
+                );
+              }
+            }
+          }
+          const ruleDiag =
+            label === 'cases'
+              ? `[upd=${updateCount},set=${setCount},srv=${existsOnServer},bad=${diagnoseCasePayloadViolation(op.data, opId, session.firebaseUser.uid)}]`
+              : `[upd=${updateCount},set=${setCount},srv=${existsOnServer}]`;
           handleFirestoreError(
             singleErr,
             OperationType.WRITE,
-            `seed_stage2/${label}/${opId}:${opMode}`
+            `seed_stage2/${label}/${opId}:${opMode}${ruleDiag}`
           );
         }
       }
@@ -1003,7 +1070,7 @@ export async function seedInitialFirestoreIfNeeded(
 
   const [existingCasesSnap, existingPubSnap, existingMediaSnap] =
     await Promise.all([
-      getDocs(query(collection(db, 'cases'), limit(250))),
+      getDocs(query(collection(db, 'cases'), limit(500))),
       getDocs(query(collection(db, 'public_cases'), limit(250))),
       getDocs(query(collection(db, 'media_items'), limit(100))),
     ]);
@@ -1092,7 +1159,7 @@ export async function seedInitialFirestoreIfNeeded(
     const fullCaseData: Record<string, unknown> = {
       id: docId,
       noRegister: truncateNonEmpty(c.noRegister, 64, 'DBD-2026-0001'),
-      reportedByUserId: uid,
+      reportedByUserId: session.firebaseUser.uid,
       reportedByName: truncateNonEmpty(
         c.reportedByName || session.profile.displayName || 'Administrator',
         120,

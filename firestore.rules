@@ -736,14 +736,16 @@ service cloud.firestore {
         && isVerifiedUser()
         && isValidDbdCase(incoming())
         && incoming().id == caseId
-        && incoming().reportedByUserId == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (
           isAdmin()
-          || ((incoming().puskesmasId == getUserPuskesmasId() || getUserRole() == 'rumah_sakit')
+          || (
+              incoming().reportedByUserId == request.auth.uid
+              && (incoming().puskesmasId == getUserPuskesmasId() || getUserRole() == 'rumah_sakit')
               && incoming().verificationStatus == 'Menunggu Verifikasi'
-              && exists(/databases/$(database)/documents/puskesmas/$(incoming().puskesmasId)))
+              && exists(/databases/$(database)/documents/puskesmas/$(incoming().puskesmasId))
+             )
         );
       allow update: if isValidId(caseId)
         && isVerifiedUser()

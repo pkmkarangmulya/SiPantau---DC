@@ -14,6 +14,8 @@ import {
   deletePortalLogoFromFirestore,
   deletePuskesmasFromFirestore,
   fetchPublicBootstrapData,
+  fetchMoreCasesPage,
+  CasesPaginationCursor,
   linkOrUpdateEmailToAccount,
   persistAppSettingsNow,
   persistCaseMonitoringToFirestore,
@@ -371,6 +373,8 @@ export function useDbdStore() {
   const [authReady, setAuthReady] = useState(false);
   const [firebaseSession, setFirebaseSession] =
     useState<ResolvedFirebaseSession | null>(null);
+  const [casesCursor, setCasesCursor] = useState<CasesPaginationCursor | null>(null);
+  const [loadingMoreCases, setLoadingMoreCases] = useState(false);
   const [cloudSynced, setCloudSynced] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const stateRef = useRef(state);
@@ -580,12 +584,19 @@ export function useDbdStore() {
           );
         }
       },
-      onCases: (cloudCases) => {
-        setState((prev) => ({
-          ...prev,
-          cases: cloudCases,
-          cloudAuthoritative: true,
-        }));
+      onCases: (cloudCases, pagination) => {
+        setCasesCursor(pagination);
+        setState((prev) => {
+          const incomingMap = new Map(cloudCases.map((c) => [c.id, c]));
+          const merged = prev.cases.map((c) => incomingMap.get(c.id) ?? c);
+          const prevIds = new Set(prev.cases.map((c) => c.id));
+          const brandNew = cloudCases.filter((c) => !prevIds.has(c.id));
+          return {
+            ...prev,
+            cases: [...brandNew, ...merged],
+            cloudAuthoritative: true,
+          };
+        });
       },
       onKabupaten: (cloudKab) => {
         setState((prev) => ({
@@ -1014,6 +1025,29 @@ export function useDbdStore() {
       setSyncError(getReadableFirestoreErrorMessage(err));
     }
   }, [firebaseSession]);
+
+  const loadMoreCases = useCallback(async () => {
+    if (!firebaseSession || !casesCursor || !casesCursor.hasMore || loadingMoreCases) return;
+    setLoadingMoreCases(true);
+    try {
+      const res = await fetchMoreCasesPage(firebaseSession, casesCursor);
+      setCasesCursor(res.nextCursor);
+      if (res.cases.length > 0) {
+        setState((prev) => {
+          const existingIds = new Set(prev.cases.map((c) => c.id));
+          const fresh = res.cases.filter((c) => !existingIds.has(c.id));
+          return {
+            ...prev,
+            cases: [...prev.cases, ...fresh],
+          };
+        });
+      }
+    } catch (err) {
+      setSyncError(getReadableFirestoreErrorMessage(err));
+    } finally {
+      setLoadingMoreCases(false);
+    }
+  }, [firebaseSession, casesCursor, loadingMoreCases]);
 
   const switchAdminPortal = useCallback(
     (role: UserRole, puskesmasId?: string) => {
@@ -3216,6 +3250,10 @@ export function useDbdStore() {
     ),
     cloudSynced,
     authReady,
+    hasMoreCases: Boolean(casesCursor?.hasMore),
+    loadingMoreCases,
+    totalCloudCasesCount: casesCursor?.totalCount ?? null,
+    loadMoreCases,
     syncError,
     clearSyncError,
     retryCloudSync,

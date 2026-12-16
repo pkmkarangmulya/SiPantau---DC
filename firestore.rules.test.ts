@@ -1,6 +1,6 @@
 /**
  * Phase 0 Payload-First Security Test Specification (`firestore.rules.test.ts`)
- * Verifies that all "Dirty Dozen" adversarial payloads are rejected (PERMISSION_DENIED)
+ * Verifies that all adversarial payloads are rejected (PERMISSION_DENIED)
  * and authorized operations succeed against `firestore.rules`.
  */
 
@@ -211,6 +211,39 @@ export const DIRTY_DOZEN_CASES: SecurityTestCase[] = [
     auth: {
       uid: 'usr-pkm-a',
       email: 'pkm.a@garutkab.go.id',
+      email_verified: true,
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 16,
+    name: 'Unauthenticated Username Registry Scrape',
+    operation: 'get',
+    path: '/usernames/super_admin',
+    auth: null,
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 17,
+    name: 'Empty puskesmasId Cross-Tenant Kelurahan Overwrite',
+    operation: 'update',
+    path: '/wilayah_kelurahan/kel-unassigned',
+    auth: {
+      uid: 'usr-unassigned',
+      email: 'unassigned@sismonev-dbd.internal',
+      email_verified: false,
+    },
+    payload: { population: 999999 },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 18,
+    name: 'Cross-Owner Case Delete Within Same Facility',
+    operation: 'delete',
+    path: '/cases/case-reported-by-other',
+    auth: {
+      uid: 'usr-pkm-other',
+      email: 'other.pkm@garutkab.go.id',
       email_verified: true,
     },
     expected: 'PERMISSION_DENIED',

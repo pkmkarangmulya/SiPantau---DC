@@ -13,15 +13,21 @@ import {
   collection,
   deleteDoc,
   doc,
+  DocumentData,
   DocumentReference,
+  documentId,
+  getCountFromServer,
   getDoc,
   getDocs,
   limit,
   onSnapshot,
   orderBy,
   query,
+  QueryConstraint,
+  QueryDocumentSnapshot,
   serverTimestamp,
   setDoc,
+  startAfter,
   Timestamp,
   Unsubscribe,
   updateDoc,
@@ -40,6 +46,7 @@ import {
   buildMediaFirestoreFields,
   buildOfficerAccountUpdatableFields,
   buildPublicCaseSummaryUpdatableFields,
+  buildPuskesmasCreateFields,
   buildPuskesmasFirestoreFields,
   clampNumber,
   db,
@@ -156,6 +163,22 @@ const knownIds = {
   syncManifest: false,
 };
 
+const sessionCacheState = {
+  publicBootstrapAt: 0,
+  publicBootstrapCloudInit: false,
+};
+
+export const CASES_PAGE_SIZE = 50;
+
+export interface CasesPaginationCursor {
+  primaryLastDoc: QueryDocumentSnapshot<DocumentData> | null;
+  referredLastDoc: QueryDocumentSnapshot<DocumentData> | null;
+  primaryHasMore: boolean;
+  referredHasMore: boolean;
+  hasMore: boolean;
+  totalCount: number | null;
+}
+
 export function resetKnownFirestoreIds(): void {
   knownIds.cases.clear();
   knownIds.publicCases.clear();
@@ -169,6 +192,8 @@ export function resetKnownFirestoreIds(): void {
   knownIds.appSettings = false;
   knownIds.portalLogos.clear();
   knownIds.syncManifest = false;
+  sessionCacheState.publicBootstrapAt = 0;
+  sessionCacheState.publicBootstrapCloudInit = false;
 }
 
 function timestampToIso(val: unknown, fallback: string): string {
@@ -504,15 +529,23 @@ export async function fetchPublicBootstrapData(): Promise<PublicBootstrapPayload
     getDocs(
       query(
         collection(db, 'media_items'),
-        where('type', 'in', ['program', 'berita']),
-        limit(100)
+        orderBy('date', 'desc'),
+        orderBy(documentId()),
+        limit(50)
       )
     ),
     getDocs(query(collection(db, 'kabupaten_kota'), limit(50))),
     getDocs(query(collection(db, 'wilayah_kecamatan'), limit(100))),
     getDocs(query(collection(db, 'wilayah_kelurahan'), limit(500))),
     getDocs(query(collection(db, 'puskesmas'), limit(150))),
-    getDocs(query(collection(db, 'public_cases'), limit(250))),
+    getDocs(
+      query(
+        collection(db, 'public_cases'),
+        orderBy('updatedAt', 'desc'),
+        orderBy(documentId()),
+        limit(100)
+      )
+    ),
   ]);
 
   if (settingsRes.status === 'fulfilled' && settingsRes.value.exists()) {
@@ -601,6 +634,11 @@ export async function fetchPublicBootstrapData(): Promise<PublicBootstrapPayload
     if (result.cloudInitialized && items.length > 0) {
       result.publicCases = items;
     }
+  }
+
+  if (result.cloudInitialized) {
+    sessionCacheState.publicBootstrapAt = Date.now();
+    sessionCacheState.publicBootstrapCloudInit = true;
   }
 
   return result;
@@ -962,15 +1000,8 @@ export async function signUpWithUsernamePassword(
 
   const usernameDocRef = doc(db, 'usernames', usernameLower);
 
-  // 1. Periksa ketersediaan username unik di Firestore
-  const existingSnap = await getDoc(usernameDocRef).catch(() => null);
-  if (existingSnap?.exists()) {
-    throw new Error(
-      `Username "${cleanUsername}" sudah digunakan oleh akun lain. Silakan pilih username yang berbeda.`
-    );
-  }
-
-  // 2. Buat akun di Firebase Auth menggunakan pemetaan email sintetis internal
+  // 1. Buat akun di Firebase Auth menggunakan pemetaan email sintetis internal
+  //    (Firebase Auth memastikan keunikan secara atomik tanpa pre-read publik ke /usernames)
   const authEmail = usernameToSyntheticEmail(cleanUsername);
   let cred: UserCredential;
   try {
@@ -1012,16 +1043,7 @@ export async function signUpWithUsernamePassword(
     // optional
   }
 
-  // 3. Simpan pemetaan username unik di koleksi /usernames/{usernameLower}
-  await setDoc(usernameDocRef, {
-    uid: user.uid,
-    username: cleanUsername,
-    createdAt: serverTimestamp(),
-  }).catch((err) => {
-    console.warn('Gagal mencatat pemetaan username:', err);
-  });
-
-  // 4. Pendaftaran mandiri dibatasi ke role fasilitas (puskesmas / rumah_sakit)
+  // 2. Pendaftaran mandiri dibatasi ke role fasilitas (puskesmas / rumah_sakit)
   const role: UserRole =
     extras?.role === 'rumah_sakit' ? 'rumah_sakit' : 'puskesmas';
   const unitName = truncateNonEmpty(
@@ -1039,18 +1061,24 @@ export async function signUpWithUsernamePassword(
     ? sanitizeOptionalId(extras.puskesmasId)
     : '';
   if (requestedPkmId) {
-    const pkmSnap = await getDoc(doc(db, 'puskesmas', requestedPkmId)).catch(
-      () => null
-    );
-    if (pkmSnap?.exists()) {
+    if (knownIds.puskesmas.has(requestedPkmId)) {
       validPuskesmasId = requestedPkmId;
+    } else {
+      const pkmSnap = await getDoc(doc(db, 'puskesmas', requestedPkmId)).catch(
+        () => null
+      );
+      if (pkmSnap?.exists()) {
+        validPuskesmasId = requestedPkmId;
+      }
     }
   }
 
+  // 3. Simpan pemetaan username, profil publik, dan info privat dalam satu atomic writeBatch
   const userDocRef = doc(db, 'users', user.uid);
   const privateDocRef = doc(db, 'users', user.uid, 'private', 'info');
+  const signupBatch = writeBatch(db);
 
-  await setDoc(userDocRef, {
+  signupBatch.set(userDocRef, {
     uid: user.uid,
     displayName,
     username: cleanUsername,
@@ -1068,8 +1096,7 @@ export async function signUpWithUsernamePassword(
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
-
-  await setDoc(privateDocRef, {
+  signupBatch.set(privateDocRef, {
     uid: user.uid,
     username: cleanUsername,
     email: '',
@@ -1078,6 +1105,12 @@ export async function signUpWithUsernamePassword(
     phone: truncateBounded(extras?.phone, 32, '-'),
     updatedAt: serverTimestamp(),
   });
+  signupBatch.set(usernameDocRef, {
+    uid: user.uid,
+    username: cleanUsername,
+    createdAt: serverTimestamp(),
+  });
+  await signupBatch.commit();
 
   return resolveOrBootstrapFirebaseUser(user);
 }
@@ -1281,23 +1314,24 @@ export async function linkOrUpdateEmailToAccount(
   try {
     const userDocRef = doc(db, 'users', uid);
     const privateDocRef = doc(db, 'users', uid, 'private', 'info');
+    const adminRef = doc(db, 'admins', uid);
 
-    try {
-      await updateDoc(userDocRef, {
-        email: cleanEmail,
-        hasLinkedEmail: true,
-        updatedAt: serverTimestamp(),
-      });
-    } catch {
+    const [userSnap, adminSnap] = await Promise.all([
+      getDoc(userDocRef).catch(() => null),
+      getDoc(adminRef).catch(() => null),
+    ]);
+
+    if (!userSnap?.exists()) {
       await resolveOrBootstrapFirebaseUser(currentUser);
-      await updateDoc(userDocRef, {
-        email: cleanEmail,
-        hasLinkedEmail: true,
-        updatedAt: serverTimestamp(),
-      });
     }
 
-    await setDoc(
+    const linkBatch = writeBatch(db);
+    linkBatch.update(userDocRef, {
+      email: cleanEmail,
+      hasLinkedEmail: true,
+      updatedAt: serverTimestamp(),
+    });
+    linkBatch.set(
       privateDocRef,
       {
         uid,
@@ -1307,13 +1341,10 @@ export async function linkOrUpdateEmailToAccount(
       },
       { merge: true }
     );
-
-    // Perbarui marker admin bila akun ini adalah admin
-    const adminRef = doc(db, 'admins', uid);
-    const adminSnap = await getDoc(adminRef).catch(() => null);
     if (adminSnap?.exists()) {
-      await updateDoc(adminRef, { email: cleanEmail }).catch(() => {});
+      linkBatch.update(adminRef, { email: cleanEmail });
     }
+    await linkBatch.commit();
   } catch (err: any) {
     return {
       ok: false,
@@ -1715,17 +1746,36 @@ export async function seedInitialFirestoreIfNeeded(
     'imageUrl', 'date', 'author', 'ownerId', 'createdAt', 'updatedAt',
   ]);
 
-  const [existingCasesSnap, existingPubSnap, existingMediaSnap] =
+  const fetchDocsByIdChunks = async (
+    colName: string,
+    targetIds: string[]
+  ): Promise<QueryDocumentSnapshot<DocumentData>[]> => {
+    const uniqueIds = Array.from(new Set(targetIds.filter(Boolean)));
+    const docs: QueryDocumentSnapshot<DocumentData>[] = [];
+    for (let i = 0; i < uniqueIds.length; i += 30) {
+      const chunk = uniqueIds.slice(i, i + 30);
+      const snap = await getDocs(
+        query(collection(db, colName), where(documentId(), 'in', chunk))
+      );
+      docs.push(...snap.docs);
+    }
+    return docs;
+  };
+
+  const targetCaseIds = casesToSeed.map((c) => sanitizeId(c.id));
+  const targetMediaIds = payload.mediaItems.map((m) => sanitizeId(m.id));
+
+  const [existingCaseDocs, existingPubDocs, existingMediaDocs] =
     await Promise.all([
-      getDocs(query(collection(db, 'cases'), limit(500))),
-      getDocs(query(collection(db, 'public_cases'), limit(250))),
-      getDocs(query(collection(db, 'media_items'), limit(100))),
+      fetchDocsByIdChunks('cases', targetCaseIds),
+      fetchDocsByIdChunks('public_cases', targetCaseIds),
+      fetchDocsByIdChunks('media_items', targetMediaIds),
     ]);
 
   const existingCaseIds = new Set<string>();
-  const staleRefsToDelete: DocumentReference[] = [];
+  const staleRefsToDelete: ReturnType<typeof doc>[] = [];
 
-  existingCasesSnap.docs.forEach((docSnap) => {
+  existingCaseDocs.forEach((docSnap) => {
     const d = docSnap.data();
     const hasOnlyAllowedKeys = Object.keys(d).every((k) => CASE_ALLOWED_KEYS.has(k));
     const isUpdatable =
@@ -1746,7 +1796,7 @@ export async function seedInitialFirestoreIfNeeded(
   });
 
   const existingPubIds = new Set<string>();
-  existingPubSnap.docs.forEach((docSnap) => {
+  existingPubDocs.forEach((docSnap) => {
     const d = docSnap.data();
     const hasOnlyAllowedKeys = Object.keys(d).every((k) => PUB_ALLOWED_KEYS.has(k));
     const isUpdatable =
@@ -1763,7 +1813,7 @@ export async function seedInitialFirestoreIfNeeded(
   });
 
   const existingMediaIds = new Set<string>();
-  existingMediaSnap.docs.forEach((docSnap) => {
+  existingMediaDocs.forEach((docSnap) => {
     const d = docSnap.data();
     const hasOnlyAllowedKeys = Object.keys(d).every((k) => MEDIA_ALLOWED_KEYS.has(k));
     const isUpdatable =
@@ -1986,7 +2036,7 @@ export async function seedInitialFirestoreIfNeeded(
 
 export interface FirestoreSyncCallbacks {
   onCloudInitialized: (initialized: boolean) => void;
-  onCases: (items: DbdCase[]) => void;
+  onCases: (items: DbdCase[], pagination: CasesPaginationCursor) => void;
   onKabupaten: (items: KabupatenKota[]) => void;
   onPuskesmas: (items: Puskesmas[]) => void;
   onKecamatan: (items: Kecamatan[]) => void;
@@ -1998,6 +2048,354 @@ export interface FirestoreSyncCallbacks {
   onError: (error: Error) => void;
 }
 
+function buildCasesConstraintsForSession(
+  session: ResolvedFirebaseSession
+): {
+  primary: QueryConstraint[];
+  referred: QueryConstraint[] | null;
+} {
+  const pkmId = session.persistedPuskesmasId || '';
+  if (session.isAdmin) {
+    return {
+      primary: [orderBy('updatedAt', 'desc'), orderBy(documentId())],
+      referred: null,
+    };
+  }
+  if (session.profile.role === 'rumah_sakit' || !pkmId) {
+    return {
+      primary: [
+        where('reportedByUserId', '==', session.firebaseUser.uid),
+        orderBy('updatedAt', 'desc'),
+        orderBy(documentId()),
+      ],
+      referred: pkmId
+        ? [
+            where('faskesPerawatId', '==', pkmId),
+            orderBy('updatedAt', 'desc'),
+            orderBy(documentId()),
+          ]
+        : null,
+    };
+  }
+  return {
+    primary: [
+      where('puskesmasId', '==', pkmId),
+      orderBy('updatedAt', 'desc'),
+      orderBy(documentId()),
+    ],
+    referred: [
+      where('faskesPerawatId', '==', pkmId),
+      orderBy('updatedAt', 'desc'),
+      orderBy(documentId()),
+    ],
+  };
+}
+
+/**
+ * Loads reference & configuration collections ONCE per authenticated session
+ * (replaces 8 persistent idle onSnapshot listeners, saving reads while keeping data fresh).
+ */
+export async function hydrateAuthenticatedCollections(
+  session: ResolvedFirebaseSession,
+  callbacks: FirestoreSyncCallbacks,
+  forceRefreshReferences = false
+): Promise<void> {
+  if (!auth.currentUser || auth.currentUser.uid !== session.firebaseUser.uid) {
+    return;
+  }
+
+  const pkmId = session.persistedPuskesmasId || '';
+  const kabId = session.profile.kabupatenKotaId || '';
+
+  const cacheWarm =
+    !forceRefreshReferences &&
+    sessionCacheState.publicBootstrapCloudInit &&
+    Date.now() - sessionCacheState.publicBootstrapAt < 5 * 60 * 1000 &&
+    knownIds.kabupatenKota.size > 0 &&
+    knownIds.puskesmas.size > 0;
+
+  if (!cacheWarm) {
+    try {
+      const manifestSnap = await getDoc(doc(db, 'sync_manifest', 'state'));
+      knownIds.syncManifest = manifestSnap.exists();
+      callbacks.onCloudInitialized(manifestSnap.exists());
+    } catch {
+      // Ignore transient manifest read failures
+    }
+
+    const pkmQuery = session.isAdmin
+      ? query(collection(db, 'puskesmas'), limit(150))
+      : kabId
+        ? query(
+            collection(db, 'puskesmas'),
+            where('kabupatenKotaId', '==', kabId),
+            orderBy('name', 'asc'),
+            orderBy(documentId()),
+            limit(150)
+          )
+        : pkmId
+          ? query(collection(db, 'puskesmas'), where('id', '==', pkmId), limit(10))
+          : null;
+
+    const kabQuery = session.isAdmin
+      ? query(collection(db, 'kabupaten_kota'), limit(50))
+      : kabId
+        ? query(collection(db, 'kabupaten_kota'), where('id', '==', kabId), limit(10))
+        : null;
+
+    const kecQuery = session.isAdmin
+      ? query(collection(db, 'wilayah_kecamatan'), limit(100))
+      : kabId
+        ? query(
+            collection(db, 'wilayah_kecamatan'),
+            where('kabupatenKotaId', '==', kabId),
+            orderBy('name', 'asc'),
+            orderBy(documentId()),
+            limit(100)
+          )
+        : null;
+
+    const kelQuery = session.isAdmin
+      ? query(collection(db, 'wilayah_kelurahan'), limit(500))
+      : kabId
+        ? query(
+            collection(db, 'wilayah_kelurahan'),
+            where('kabupatenKotaId', '==', kabId),
+            orderBy('name', 'asc'),
+            orderBy(documentId()),
+            limit(500)
+          )
+        : pkmId
+          ? query(
+              collection(db, 'wilayah_kelurahan'),
+              where('puskesmasId', '==', pkmId),
+              orderBy('name', 'asc'),
+              orderBy(documentId()),
+              limit(200)
+            )
+          : null;
+
+    const [
+      settingsRes,
+      logosRes,
+      mediaRes,
+      pkmRes,
+      kabRes,
+      kecRes,
+      kelRes,
+    ] = await Promise.allSettled([
+      getDoc(doc(db, 'app_settings', 'global')),
+      getDocs(query(collection(db, 'portal_logos'), limit(150))),
+      getDocs(
+        query(
+          collection(db, 'media_items'),
+          orderBy('date', 'desc'),
+          orderBy(documentId()),
+          limit(50)
+        )
+      ),
+      pkmQuery ? getDocs(pkmQuery) : Promise.resolve(null),
+      kabQuery ? getDocs(kabQuery) : Promise.resolve(null),
+      kecQuery ? getDocs(kecQuery) : Promise.resolve(null),
+      kelQuery ? getDocs(kelQuery) : Promise.resolve(null),
+    ]);
+
+    if (settingsRes.status === 'fulfilled' && settingsRes.value.exists()) {
+      knownIds.appSettings = true;
+      callbacks.onSystemSettings(
+        mergeSystemSettings(settingsRes.value.data() as Partial<SystemSettings>)
+      );
+    }
+
+    if (logosRes.status === 'fulfilled') {
+      const nextIds = new Set<string>();
+      const logos: Record<string, string> = {};
+      logosRes.value.docs.forEach((docSnap) => {
+        nextIds.add(docSnap.id);
+        const d = docSnap.data();
+        if (typeof d.imageUrl === 'string' && d.imageUrl) {
+          logos[String(d.scopeKey || docSnap.id)] = d.imageUrl;
+        }
+      });
+      knownIds.portalLogos = nextIds;
+      if (knownIds.syncManifest || Object.keys(logos).length > 0) {
+        callbacks.onPortalLogos(logos);
+      }
+    }
+
+    if (mediaRes.status === 'fulfilled') {
+      const nextIds = new Set<string>();
+      const items = mediaRes.value.docs.map((docSnap) => {
+        nextIds.add(docSnap.id);
+        return mapMediaDoc(docSnap.id, docSnap.data());
+      });
+      knownIds.media = nextIds;
+      if (knownIds.syncManifest || items.length > 0) {
+        callbacks.onMedia(items);
+      }
+    }
+
+    if (pkmRes.status === 'fulfilled' && pkmRes.value) {
+      const nextIds = new Set<string>();
+      const items = pkmRes.value.docs.map((docSnap) => {
+        nextIds.add(docSnap.id);
+        return mapPuskesmasDoc(docSnap.id, docSnap.data());
+      });
+      knownIds.puskesmas = nextIds;
+      if (knownIds.syncManifest || items.length > 0) {
+        callbacks.onPuskesmas(items);
+      }
+    }
+
+    if (kabRes.status === 'fulfilled' && kabRes.value) {
+      const nextIds = new Set<string>();
+      const items = kabRes.value.docs.map((docSnap) => {
+        nextIds.add(docSnap.id);
+        return mapKabupatenDoc(docSnap.id, docSnap.data());
+      });
+      knownIds.kabupatenKota = nextIds;
+      if (items.length > 0) {
+        callbacks.onKabupaten(items);
+      }
+    }
+
+    if (kecRes.status === 'fulfilled' && kecRes.value) {
+      const nextIds = new Set<string>();
+      const items = kecRes.value.docs.map((docSnap) => {
+        nextIds.add(docSnap.id);
+        return mapKecamatanDoc(docSnap.id, docSnap.data());
+      });
+      knownIds.kecamatan = nextIds;
+      if (knownIds.syncManifest || items.length > 0) {
+        callbacks.onKecamatan(items);
+      }
+    }
+
+    if (kelRes.status === 'fulfilled' && kelRes.value) {
+      const nextIds = new Set<string>();
+      const items = kelRes.value.docs.map((docSnap) => {
+        nextIds.add(docSnap.id);
+        return mapKelurahanDoc(docSnap.id, docSnap.data());
+      });
+      knownIds.kelurahan = nextIds;
+      if (knownIds.syncManifest || items.length > 0) {
+        callbacks.onKelurahan(items);
+      }
+    }
+  } else {
+    callbacks.onCloudInitialized(true);
+  }
+
+  // Admin-only officer accounts roster (one-time fetch per login)
+  if (session.isAdmin) {
+    try {
+      const offSnap = await getDocs(query(collection(db, 'officer_accounts'), limit(200)));
+      const nextIds = new Set<string>();
+      const items = offSnap.docs.map((docSnap) => {
+        nextIds.add(docSnap.id);
+        return mapOfficerAccountDoc(docSnap.id, docSnap.data());
+      });
+      knownIds.officerAccounts = nextIds;
+      if (knownIds.syncManifest || items.length > 0) {
+        callbacks.onOfficerAccounts(items);
+      }
+    } catch (err) {
+      try {
+        handleFirestoreError(err, OperationType.LIST, 'officer_accounts');
+      } catch (thrown) {
+        callbacks.onError(
+          thrown instanceof Error ? thrown : new Error(String(thrown))
+        );
+      }
+    }
+  }
+}
+
+/**
+ * Fetches the next cursor page of surveillance cases (50 docs per query) using startAfter().
+ */
+export async function fetchMoreCasesPage(
+  session: ResolvedFirebaseSession,
+  cursor: CasesPaginationCursor
+): Promise<{
+  cases: DbdCase[];
+  nextCursor: CasesPaginationCursor;
+}> {
+  if (!auth.currentUser || auth.currentUser.uid !== session.firebaseUser.uid) {
+    return { cases: [], nextCursor: cursor };
+  }
+
+  const { primary, referred } = buildCasesConstraintsForSession(session);
+  const pageMap = new Map<string, DbdCase>();
+
+  let nextPrimaryLastDoc = cursor.primaryLastDoc;
+  let nextPrimaryHasMore = cursor.primaryHasMore;
+  let nextReferredLastDoc = cursor.referredLastDoc;
+  let nextReferredHasMore = cursor.referredHasMore;
+
+  const tasks: Promise<void>[] = [];
+
+  if (cursor.primaryHasMore && cursor.primaryLastDoc) {
+    tasks.push(
+      getDocs(
+        query(
+          collection(db, 'cases'),
+          ...primary,
+          startAfter(cursor.primaryLastDoc),
+          limit(CASES_PAGE_SIZE)
+        )
+      ).then((snap) => {
+        snap.docs.forEach((d) => {
+          knownIds.cases.add(d.id);
+          pageMap.set(d.id, mapCaseDocSnapshot(d.id, d.data()));
+        });
+        nextPrimaryLastDoc =
+          snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null;
+        nextPrimaryHasMore = snap.docs.length === CASES_PAGE_SIZE;
+      })
+    );
+  }
+
+  if (referred && cursor.referredHasMore && cursor.referredLastDoc) {
+    tasks.push(
+      getDocs(
+        query(
+          collection(db, 'cases'),
+          ...referred,
+          startAfter(cursor.referredLastDoc),
+          limit(CASES_PAGE_SIZE)
+        )
+      ).then((snap) => {
+        snap.docs.forEach((d) => {
+          knownIds.cases.add(d.id);
+          pageMap.set(d.id, mapCaseDocSnapshot(d.id, d.data()));
+        });
+        nextReferredLastDoc =
+          snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null;
+        nextReferredHasMore = snap.docs.length === CASES_PAGE_SIZE;
+      })
+    );
+  }
+
+  try {
+    await Promise.all(tasks);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'cases/page');
+  }
+
+  return {
+    cases: Array.from(pageMap.values()),
+    nextCursor: {
+      primaryLastDoc: nextPrimaryLastDoc,
+      referredLastDoc: nextReferredLastDoc,
+      primaryHasMore: nextPrimaryHasMore,
+      referredHasMore: nextReferredHasMore,
+      hasMore: nextPrimaryHasMore || nextReferredHasMore,
+      totalCount: cursor.totalCount,
+    },
+  };
+}
+
 export function subscribeToFirestoreCollections(
   session: ResolvedFirebaseSession,
   callbacks: FirestoreSyncCallbacks
@@ -2006,6 +2404,7 @@ export function subscribeToFirestoreCollections(
     return () => {};
   }
 
+  let disposed = false;
   const unsubs: Unsubscribe[] = [];
   const reportAsyncError = (
     err: unknown,
@@ -2021,317 +2420,105 @@ export function subscribeToFirestoreCollections(
     }
   };
 
-  const pkmId = session.persistedPuskesmasId || '';
-  const kabId = session.profile.kabupatenKotaId || '';
+  // 1. One-time hydration for reference, settings, logos, media, and officer accounts
+  void hydrateAuthenticatedCollections(session, callbacks);
 
-  // 0. Sync Manifest Singleton
+  // 2. Live real-time listener ONLY on the bounded first page of surveillance cases
+  const { primary, referred } = buildCasesConstraintsForSession(session);
+  const primaryMap = new Map<string, DbdCase>();
+  const referredMap = new Map<string, DbdCase>();
+
+  let primaryLastDoc: QueryDocumentSnapshot<DocumentData> | null = null;
+  let referredLastDoc: QueryDocumentSnapshot<DocumentData> | null = null;
+  let primaryHasMore = false;
+  let referredHasMore = false;
+  let totalCount: number | null = null;
+
+  const emitCombinedCases = () => {
+    if (disposed) return;
+    const combined = new Map<string, DbdCase>();
+    primaryMap.forEach((v, k) => combined.set(k, v));
+    referredMap.forEach((v, k) => combined.set(k, v));
+    combined.forEach((_, k) => knownIds.cases.add(k));
+    const items = Array.from(combined.values());
+    if (!session.isAdmin || knownIds.syncManifest || items.length > 0) {
+      callbacks.onCases(items, {
+        primaryLastDoc,
+        referredLastDoc,
+        primaryHasMore,
+        referredHasMore,
+        hasMore: primaryHasMore || referredHasMore,
+        totalCount,
+      });
+    }
+  };
+
+  // Fetch exact case count via getCountFromServer without downloading docs
+  void (async () => {
+    try {
+      const counts = await Promise.all([
+        getCountFromServer(query(collection(db, 'cases'), ...primary)),
+        referred
+          ? getCountFromServer(query(collection(db, 'cases'), ...referred))
+          : Promise.resolve(null),
+      ]);
+      if (disposed) return;
+      totalCount =
+        counts[0].data().count + (counts[1] ? counts[1].data().count : 0);
+      emitCombinedCases();
+    } catch {
+      // Optional count badge
+    }
+  })();
+
   unsubs.push(
     onSnapshot(
-      doc(db, 'sync_manifest', 'state'),
-      (docSnap) => {
-        knownIds.syncManifest = docSnap.exists();
-        callbacks.onCloudInitialized(docSnap.exists());
+      query(collection(db, 'cases'), ...primary, limit(CASES_PAGE_SIZE)),
+      (snapshot) => {
+        primaryMap.clear();
+        snapshot.docs.forEach((docSnap) => {
+          primaryMap.set(
+            docSnap.id,
+            mapCaseDocSnapshot(docSnap.id, docSnap.data())
+          );
+        });
+        primaryLastDoc =
+          snapshot.docs.length > 0
+            ? snapshot.docs[snapshot.docs.length - 1]
+            : null;
+        primaryHasMore = snapshot.docs.length === CASES_PAGE_SIZE;
+        emitCombinedCases();
       },
-      (err) => reportAsyncError(err, OperationType.GET, 'sync_manifest/state')
+      (err) => reportAsyncError(err, OperationType.LIST, 'cases')
     )
   );
 
-  // 1. Surveillance Cases (Bounded query matching security rules)
-  if (session.isAdmin) {
-    const casesQuery = query(
-      collection(db, 'cases'),
-      orderBy('updatedAt', 'desc'),
-      limit(250)
-    );
+  if (referred) {
     unsubs.push(
       onSnapshot(
-        casesQuery,
+        query(collection(db, 'cases'), ...referred, limit(CASES_PAGE_SIZE)),
         (snapshot) => {
-          const nextIds = new Set<string>();
-          const items: DbdCase[] = snapshot.docs.map((docSnap) => {
-            nextIds.add(docSnap.id);
-            return mapCaseDocSnapshot(docSnap.id, docSnap.data());
-          });
-          knownIds.cases = nextIds;
-          if (knownIds.syncManifest || items.length > 0) {
-            callbacks.onCases(items);
-          }
-        },
-        (err) => reportAsyncError(err, OperationType.LIST, 'cases')
-      )
-    );
-  } else if (pkmId || session.profile.role === 'rumah_sakit') {
-    const primaryMap = new Map<string, DbdCase>();
-    const referredMap = new Map<string, DbdCase>();
-    const emitCombinedScopedCases = () => {
-      const combined = new Map<string, DbdCase>();
-      primaryMap.forEach((v, k) => combined.set(k, v));
-      referredMap.forEach((v, k) => combined.set(k, v));
-      knownIds.cases = new Set(combined.keys());
-      callbacks.onCases(Array.from(combined.values()));
-    };
-
-    const primaryQuery =
-      session.profile.role === 'rumah_sakit'
-        ? query(
-            collection(db, 'cases'),
-            where('reportedByUserId', '==', session.firebaseUser.uid),
-            limit(250)
-          )
-        : query(
-            collection(db, 'cases'),
-            where('puskesmasId', '==', pkmId),
-            limit(250)
-          );
-
-    unsubs.push(
-      onSnapshot(
-        primaryQuery,
-        (snapshot) => {
-          primaryMap.clear();
+          referredMap.clear();
           snapshot.docs.forEach((docSnap) => {
-            primaryMap.set(
+            referredMap.set(
               docSnap.id,
               mapCaseDocSnapshot(docSnap.id, docSnap.data())
             );
           });
-          emitCombinedScopedCases();
+          referredLastDoc =
+            snapshot.docs.length > 0
+              ? snapshot.docs[snapshot.docs.length - 1]
+              : null;
+          referredHasMore = snapshot.docs.length === CASES_PAGE_SIZE;
+          emitCombinedCases();
         },
-        (err) => reportAsyncError(err, OperationType.LIST, 'cases')
-      )
-    );
-
-    if (pkmId) {
-      const referredCasesQuery = query(
-        collection(db, 'cases'),
-        where('faskesPerawatId', '==', pkmId),
-        limit(250)
-      );
-      unsubs.push(
-        onSnapshot(
-          referredCasesQuery,
-          (snapshot) => {
-            referredMap.clear();
-            snapshot.docs.forEach((docSnap) => {
-              referredMap.set(
-                docSnap.id,
-                mapCaseDocSnapshot(docSnap.id, docSnap.data())
-              );
-            });
-            emitCombinedScopedCases();
-          },
-          (err) => reportAsyncError(err, OperationType.LIST, 'cases/referred')
-        )
-      );
-    }
-  }
-
-  // 2. Media Items (Program & Berita)
-  const mediaQuery = session.isAdmin
-    ? query(collection(db, 'media_items'), limit(100))
-    : query(
-        collection(db, 'media_items'),
-        where('type', 'in', ['program', 'berita']),
-        limit(100)
-      );
-  unsubs.push(
-    onSnapshot(
-      mediaQuery,
-      (snapshot) => {
-        const nextIds = new Set<string>();
-        const items: MediaContentItem[] = snapshot.docs.map((docSnap) => {
-          nextIds.add(docSnap.id);
-          return mapMediaDoc(docSnap.id, docSnap.data());
-        });
-        knownIds.media = nextIds;
-        if (knownIds.syncManifest || items.length > 0) {
-          callbacks.onMedia(items);
-        }
-      },
-      (err) => reportAsyncError(err, OperationType.LIST, 'media_items')
-    )
-  );
-
-  // 3. Puskesmas & RS Master Units
-  if (session.isAdmin || kabId || pkmId) {
-    const pkmQuery = session.isAdmin
-      ? query(collection(db, 'puskesmas'), limit(150))
-      : kabId
-        ? query(
-            collection(db, 'puskesmas'),
-            where('kabupatenKotaId', '==', kabId),
-            limit(150)
-          )
-        : query(collection(db, 'puskesmas'), where('id', '==', pkmId), limit(10));
-    unsubs.push(
-      onSnapshot(
-        pkmQuery,
-        (snapshot) => {
-          const nextIds = new Set<string>();
-          const items: Puskesmas[] = snapshot.docs.map((docSnap) => {
-            nextIds.add(docSnap.id);
-            return mapPuskesmasDoc(docSnap.id, docSnap.data());
-          });
-          knownIds.puskesmas = nextIds;
-          if (knownIds.syncManifest || items.length > 0) {
-            callbacks.onPuskesmas(items);
-          }
-        },
-        (err) => reportAsyncError(err, OperationType.LIST, 'puskesmas')
+        (err) => reportAsyncError(err, OperationType.LIST, 'cases/referred')
       )
     );
   }
-
-  // 4. Wilayah Kabupaten / Kota
-  if (session.isAdmin || kabId) {
-    const kabQuery = session.isAdmin
-      ? query(collection(db, 'kabupaten_kota'), limit(50))
-      : query(
-          collection(db, 'kabupaten_kota'),
-          where('id', '==', kabId),
-          limit(10)
-        );
-    unsubs.push(
-      onSnapshot(
-        kabQuery,
-        (snapshot) => {
-          const nextIds = new Set<string>();
-          const items: KabupatenKota[] = snapshot.docs.map((docSnap) => {
-            nextIds.add(docSnap.id);
-            return mapKabupatenDoc(docSnap.id, docSnap.data());
-          });
-          knownIds.kabupatenKota = nextIds;
-          if (items.length > 0) {
-            callbacks.onKabupaten(items);
-          }
-        },
-        (err) => reportAsyncError(err, OperationType.LIST, 'kabupaten_kota')
-      )
-    );
-  }
-
-  // 5. Wilayah Kecamatan
-  if (session.isAdmin || kabId) {
-    const kecQuery = session.isAdmin
-      ? query(collection(db, 'wilayah_kecamatan'), limit(100))
-      : query(
-          collection(db, 'wilayah_kecamatan'),
-          where('kabupatenKotaId', '==', kabId),
-          limit(100)
-        );
-    unsubs.push(
-      onSnapshot(
-        kecQuery,
-        (snapshot) => {
-          const nextIds = new Set<string>();
-          const items: Kecamatan[] = snapshot.docs.map((docSnap) => {
-            nextIds.add(docSnap.id);
-            return mapKecamatanDoc(docSnap.id, docSnap.data());
-          });
-          knownIds.kecamatan = nextIds;
-          if (knownIds.syncManifest || items.length > 0) {
-            callbacks.onKecamatan(items);
-          }
-        },
-        (err) => reportAsyncError(err, OperationType.LIST, 'wilayah_kecamatan')
-      )
-    );
-  }
-
-  // 6. Wilayah Kelurahan / Desa
-  if (session.isAdmin || kabId || pkmId) {
-    const kelQuery = session.isAdmin
-      ? query(collection(db, 'wilayah_kelurahan'), limit(500))
-      : kabId
-        ? query(
-            collection(db, 'wilayah_kelurahan'),
-            where('kabupatenKotaId', '==', kabId),
-            limit(500)
-          )
-        : query(
-            collection(db, 'wilayah_kelurahan'),
-            where('puskesmasId', '==', pkmId),
-            limit(200)
-          );
-    unsubs.push(
-      onSnapshot(
-        kelQuery,
-        (snapshot) => {
-          const nextIds = new Set<string>();
-          const items: Kelurahan[] = snapshot.docs.map((docSnap) => {
-            nextIds.add(docSnap.id);
-            return mapKelurahanDoc(docSnap.id, docSnap.data());
-          });
-          knownIds.kelurahan = nextIds;
-          if (knownIds.syncManifest || items.length > 0) {
-            callbacks.onKelurahan(items);
-          }
-        },
-        (err) => reportAsyncError(err, OperationType.LIST, 'wilayah_kelurahan')
-      )
-    );
-  }
-
-  // 7. Officer Roster (Admin Only)
-  if (session.isAdmin) {
-    unsubs.push(
-      onSnapshot(
-        query(collection(db, 'officer_accounts'), limit(200)),
-        (snapshot) => {
-          const nextIds = new Set<string>();
-          const items: UserAccount[] = snapshot.docs.map((docSnap) => {
-            nextIds.add(docSnap.id);
-            return mapOfficerAccountDoc(docSnap.id, docSnap.data());
-          });
-          knownIds.officerAccounts = nextIds;
-          if (knownIds.syncManifest || items.length > 0) {
-            callbacks.onOfficerAccounts(items);
-          }
-        },
-        (err) => reportAsyncError(err, OperationType.LIST, 'officer_accounts')
-      )
-    );
-  }
-
-  // 8. Global App Settings Singleton
-  unsubs.push(
-    onSnapshot(
-      doc(db, 'app_settings', 'global'),
-      (docSnap) => {
-        knownIds.appSettings = docSnap.exists();
-        if (docSnap.exists()) {
-          const d = docSnap.data() as Partial<SystemSettings>;
-          callbacks.onSystemSettings(mergeSystemSettings(d));
-        }
-      },
-      (err) => reportAsyncError(err, OperationType.GET, 'app_settings/global')
-    )
-  );
-
-  // 9. Portal Header Logos (all unit & default logos)
-  unsubs.push(
-    onSnapshot(
-      query(collection(db, 'portal_logos'), limit(150)),
-      (snapshot) => {
-        const nextIds = new Set<string>();
-        const logos: Record<string, string> = {};
-        snapshot.docs.forEach((docSnap) => {
-          nextIds.add(docSnap.id);
-          const d = docSnap.data();
-          if (typeof d.imageUrl === 'string' && d.imageUrl) {
-            logos[String(d.scopeKey || docSnap.id)] = d.imageUrl;
-          }
-        });
-        knownIds.portalLogos = nextIds;
-        if (knownIds.syncManifest || Object.keys(logos).length > 0) {
-          callbacks.onPortalLogos(logos);
-        }
-      },
-      (err) => reportAsyncError(err, OperationType.LIST, 'portal_logos')
-    )
-  );
 
   return () => {
+    disposed = true;
     unsubs.forEach((unsub) => unsub());
   };
 }
@@ -2342,21 +2529,50 @@ function isFirebaseWriteReady(): boolean {
 
 export async function persistPuskesmasToFirestore(
   pkm: Puskesmas,
-  forceCreate = false
+  forceCreate = false,
+  isAdminActor = true
 ): Promise<void> {
-  if (!isFirebaseWriteReady()) return;
+  if (!isFirebaseWriteReady() || !auth.currentUser) return;
   const docId = sanitizeId(pkm.id);
   const ref = doc(db, 'puskesmas', docId);
-  const fields = buildPuskesmasFirestoreFields({ ...pkm, id: docId });
   try {
     if (!forceCreate && knownIds.puskesmas.has(docId)) {
-      await updateDoc(ref, fields);
+      await updateDoc(ref, buildPuskesmasFirestoreFields({ ...pkm, id: docId }));
     } else {
-      await setDoc(ref, { id: docId, ...fields });
+      const ownerId =
+        !isAdminActor && pkm.facilityType === 'rs_klinik'
+          ? auth.currentUser.uid
+          : undefined;
+      await setDoc(ref, buildPuskesmasCreateFields({ ...pkm, id: docId }, ownerId));
       knownIds.puskesmas.add(docId);
     }
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `puskesmas/${docId}`);
+  }
+}
+
+export async function persistPuskesmasBatchToFirestore(
+  pkmList: Puskesmas[],
+  isAdminActor = true
+): Promise<void> {
+  if (!isFirebaseWriteReady() || !auth.currentUser || pkmList.length === 0) return;
+  const ownerId = !isAdminActor ? auth.currentUser.uid : undefined;
+  const ops: BatchWriteOp[] = pkmList.map((pkm) => {
+    const docId = sanitizeId(pkm.id);
+    knownIds.puskesmas.add(docId);
+    return {
+      ref: doc(db, 'puskesmas', docId),
+      mode: 'set',
+      data: buildPuskesmasCreateFields(
+        { ...pkm, id: docId },
+        pkm.facilityType === 'rs_klinik' ? ownerId : undefined
+      ),
+    };
+  });
+  try {
+    await commitChunkedBatchSets(ops);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'puskesmas/batch');
   }
 }
 
@@ -2445,6 +2661,71 @@ export async function deleteKelurahanFromFirestore(kelId: string): Promise<void>
     knownIds.kelurahan.delete(docId);
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `wilayah_kelurahan/${docId}`);
+  }
+}
+
+export async function persistWilayahBatchToFirestore(
+  params: {
+    kelurahan?: Array<{ item: Kelurahan; forceCreate?: boolean }>;
+    kecamatan?: Array<{ item: Kecamatan; forceCreate?: boolean }>;
+    kabupatenKota?: Array<{ item: KabupatenKota; forceCreate?: boolean }>;
+  },
+  isAdminActor: boolean
+): Promise<void> {
+  if (!isFirebaseWriteReady()) return;
+  const ops: BatchWriteOp[] = [];
+
+  (params.kelurahan ?? []).forEach(({ item, forceCreate }) => {
+    const docId = sanitizeId(item.id);
+    const ref = doc(db, 'wilayah_kelurahan', docId);
+    if (!forceCreate && knownIds.kelurahan.has(docId)) {
+      ops.push({
+        ref,
+        mode: 'update',
+        data: buildKelurahanFirestoreFields({ ...item, id: docId }, isAdminActor),
+      });
+    } else {
+      ops.push({
+        ref,
+        mode: 'set',
+        data: {
+          id: docId,
+          ...buildKelurahanFirestoreFields({ ...item, id: docId }, true),
+        },
+      });
+      knownIds.kelurahan.add(docId);
+    }
+  });
+
+  (params.kecamatan ?? []).forEach(({ item, forceCreate }) => {
+    const docId = sanitizeId(item.id);
+    const ref = doc(db, 'wilayah_kecamatan', docId);
+    const fields = buildKecamatanFirestoreFields({ ...item, id: docId });
+    if (!forceCreate && knownIds.kecamatan.has(docId)) {
+      ops.push({ ref, mode: 'update', data: fields });
+    } else {
+      ops.push({ ref, mode: 'set', data: { id: docId, ...fields } });
+      knownIds.kecamatan.add(docId);
+    }
+  });
+
+  (params.kabupatenKota ?? []).forEach(({ item, forceCreate }) => {
+    const docId = sanitizeId(item.id);
+    const ref = doc(db, 'kabupaten_kota', docId);
+    const fields = buildKabupatenFirestoreFields({ ...item, id: docId });
+    if (!forceCreate && knownIds.kabupatenKota.has(docId)) {
+      ops.push({ ref, mode: 'update', data: fields });
+    } else {
+      ops.push({ ref, mode: 'set', data: { id: docId, ...fields } });
+      knownIds.kabupatenKota.add(docId);
+    }
+  });
+
+  if (ops.length === 0) return;
+  try {
+    await commitChunkedBatchSets(ops);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'wilayah/batch');
   }
 }
 
@@ -2604,6 +2885,53 @@ export async function deleteCaseFromFirestore(caseId: string): Promise<void> {
   }
 }
 
+export async function deleteCasesBatchFromFirestore(
+  caseIds: string[]
+): Promise<void> {
+  if (!isFirebaseWriteReady() || caseIds.length === 0) return;
+  const cleanIds = Array.from(new Set(caseIds.map((id) => sanitizeId(id))));
+  const existingPublicIds = new Set<string>();
+  const unknownPublicIds: string[] = [];
+
+  cleanIds.forEach((id) => {
+    if (knownIds.publicCases.has(id)) {
+      existingPublicIds.add(id);
+    } else {
+      unknownPublicIds.push(id);
+    }
+  });
+
+  // Lookup any unknown public_cases existence in chunks of 30 (1 query per 30 cases)
+  for (let i = 0; i < unknownPublicIds.length; i += 30) {
+    const chunk = unknownPublicIds.slice(i, i + 30);
+    const snap = await getDocs(
+      query(collection(db, 'public_cases'), where(documentId(), 'in', chunk))
+    ).catch(() => null);
+    snap?.docs.forEach((d) => existingPublicIds.add(d.id));
+  }
+
+  try {
+    // 100 cases <= 200 delete operations per atomic batch
+    for (let i = 0; i < cleanIds.length; i += 100) {
+      const slice = cleanIds.slice(i, i + 100);
+      const batch = writeBatch(db);
+      slice.forEach((docId) => {
+        batch.delete(doc(db, 'cases', docId));
+        if (existingPublicIds.has(docId)) {
+          batch.delete(doc(db, 'public_cases', docId));
+        }
+      });
+      await batch.commit();
+      slice.forEach((docId) => {
+        knownIds.cases.delete(docId);
+        knownIds.publicCases.delete(docId);
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, 'cases/batch');
+  }
+}
+
 export async function persistMediaToFirestore(
   item: MediaContentItem,
   forceCreate = false
@@ -2733,7 +3061,7 @@ export function persistAppSettingsDebounced(settings: SystemSettings): void {
     void persistAppSettingsNow(settings).catch(() => {
       // Logged via handleFirestoreError
     });
-  }, 600);
+  }, 1200);
 }
 
 export async function persistPortalLogoToFirestore(
@@ -2782,6 +3110,88 @@ export async function deletePortalLogoFromFirestore(
   }
 }
 
+export async function syncPortalLogosBatchToFirestore(
+  upserts: Array<{ scopeKey: string; imageUrl: string }>,
+  deleteKeys: string[]
+): Promise<void> {
+  if (!isFirebaseWriteReady() || !auth.currentUser) return;
+  const uid = sanitizeId(auth.currentUser.uid);
+  const ops: Array<{
+    type: 'set' | 'update' | 'delete';
+    ref: ReturnType<typeof doc>;
+    data?: Record<string, unknown>;
+    scope: string;
+  }> = [];
+
+  upserts.forEach(({ scopeKey, imageUrl }) => {
+    const cleanScope = sanitizeId(scopeKey, 'dinkes');
+    const trimmedUrl = truncateBounded(imageUrl, 700_000, '');
+    if (!trimmedUrl) return;
+    const ref = doc(db, 'portal_logos', cleanScope);
+    if (knownIds.portalLogos.has(cleanScope)) {
+      ops.push({
+        type: 'update',
+        scope: cleanScope,
+        ref,
+        data: {
+          imageUrl: trimmedUrl,
+          updatedByUid: uid,
+          updatedAt: serverTimestamp(),
+        },
+      });
+    } else {
+      ops.push({
+        type: 'set',
+        scope: cleanScope,
+        ref,
+        data: {
+          scopeKey: cleanScope,
+          imageUrl: trimmedUrl,
+          updatedByUid: uid,
+          updatedAt: serverTimestamp(),
+        },
+      });
+    }
+  });
+
+  Array.from(new Set(deleteKeys)).forEach((scopeKey) => {
+    const cleanScope = sanitizeId(scopeKey, 'dinkes');
+    ops.push({
+      type: 'delete',
+      scope: cleanScope,
+      ref: doc(db, 'portal_logos', cleanScope),
+    });
+  });
+
+  if (ops.length === 0) return;
+
+  try {
+    for (let i = 0; i < ops.length; i += 200) {
+      const slice = ops.slice(i, i + 200);
+      const batch = writeBatch(db);
+      slice.forEach((op) => {
+        if (op.type === 'delete') {
+          batch.delete(op.ref);
+        } else if (op.type === 'update' && op.data) {
+          batch.update(op.ref, op.data);
+        } else if (op.data) {
+          batch.set(op.ref, op.data);
+        }
+      });
+      await batch.commit();
+      slice.forEach((op) => {
+        if (op.type === 'delete') {
+          knownIds.portalLogos.delete(op.scope);
+        } else {
+          knownIds.portalLogos.add(op.scope);
+        }
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'portal_logos/batch');
+  }
+}
+
 export async function persistUserProfileToFirestore(payload: {
   displayName: string;
   email: string;
@@ -2796,22 +3206,28 @@ export async function persistUserProfileToFirestore(payload: {
     !isSyntheticEmail(cleanEmail) &&
     /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail);
   try {
-    await updateDoc(doc(db, 'users', uid), {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'users', uid), {
       displayName: truncateNonEmpty(payload.displayName, 120, 'Petugas'),
-      ...(validLinked ? { email: truncateBounded(cleanEmail, 160, ''), hasLinkedEmail: true } : {}),
+      ...(validLinked
+        ? { email: truncateBounded(cleanEmail, 160, ''), hasLinkedEmail: true }
+        : {}),
       updatedAt: serverTimestamp(),
     });
-    await setDoc(
+    batch.set(
       doc(db, 'users', uid, 'private', 'info'),
       {
         uid: sanitizeId(uid),
-        ...(cleanEmail ? { email: truncateBounded(cleanEmail, 160, ''), hasLinkedEmail: validLinked } : {}),
+        ...(cleanEmail
+          ? { email: truncateBounded(cleanEmail, 160, ''), hasLinkedEmail: validLinked }
+          : {}),
         nip: truncateBounded(payload.nip, 40, '-'),
         phone: truncateBounded(payload.phone, 32, '-'),
         updatedAt: serverTimestamp(),
       },
       { merge: true }
     );
+    await batch.commit();
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `users/${uid}`);
   }

@@ -192,6 +192,11 @@
           "enum": ["puskesmas", "rs_klinik"],
           "maxLength": 16
         },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time"

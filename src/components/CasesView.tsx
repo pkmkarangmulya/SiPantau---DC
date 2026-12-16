@@ -62,6 +62,10 @@ interface CasesViewProps {
   onExportFilteredPdf: (filtered: DbdCase[], periodLabel: string) => void;
   onQuickVerify: (caseId: string) => void;
   onBackToDinkes?: () => void;
+  hasMoreCases?: boolean;
+  loadingMoreCases?: boolean;
+  totalCloudCasesCount?: number | null;
+  onLoadMoreCases?: () => void;
 }
 
 export function CasesView({
@@ -85,6 +89,10 @@ export function CasesView({
   onExportFilteredPdf,
   onQuickVerify,
   onBackToDinkes,
+  hasMoreCases,
+  loadingMoreCases,
+  totalCloudCasesCount,
+  onLoadMoreCases,
 }: CasesViewProps) {
   const isDinkes = currentUser.role === 'dinkes';
   const isRs = currentUser.role === 'rumah_sakit';
@@ -953,6 +961,35 @@ export function CasesView({
           </table>
         </div>
       </div>
+
+      {/* Pagination / Load More Footer */}
+      {(hasMoreCases || totalCloudCasesCount !== null) && (
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-4 py-3 bg-white border border-slate-200 rounded-2xl shadow-2xs">
+          <div className="text-xs text-slate-600">
+            Menampilkan <span className="font-semibold text-slate-900">{scopedCases.length}</span> kasus dimuat
+            {totalCloudCasesCount !== null && (
+              <span> (Total cloud: <span className="font-semibold text-slate-900">{totalCloudCasesCount}</span>)</span>
+            )}
+          </div>
+          {hasMoreCases && (
+            <button
+              type="button"
+              onClick={onLoadMoreCases}
+              disabled={loadingMoreCases}
+              className="px-4 py-2 text-xs font-bold text-kemenkes-900 bg-kemenkes-50 hover:bg-kemenkes-100 border border-kemenkes-200 rounded-xl transition-colors shadow-2xs flex items-center gap-2 disabled:opacity-50"
+            >
+              {loadingMoreCases ? (
+                <>
+                  <div className="w-3.5 h-3.5 border-2 border-kemenkes-900 border-t-transparent rounded-full animate-spin" />
+                  <span>Memuat Kasus Lainnya...</span>
+                </>
+              ) : (
+                <span>Muat Kasus Lainnya (50 berikutnya)</span>
+              )}
+            </button>
+          )}
+        </div>
+      )}
 
       {/* ========================================================= */}
       {/* MODAL / DRAWER: Persetujuan Backdate Tanggal Lapor (Dinkes) */}

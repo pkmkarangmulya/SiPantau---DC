@@ -133,6 +133,10 @@ export default function App() {
     updateRsPageSettings,
     resetRsPageSettings,
     resetDemoData,
+    hasMoreCases,
+    loadingMoreCases,
+    totalCloudCasesCount,
+    loadMoreCases,
   } = useDbdStore();
 
   const [resetToken, setResetToken] = useState<string | null>(() => {
@@ -1340,6 +1344,10 @@ export default function App() {
                   showToast('Laporan kasus berhasil diverifikasi.');
                 }}
                 onBackToDinkes={backToDinkesHandler}
+                hasMoreCases={hasMoreCases}
+                loadingMoreCases={loadingMoreCases}
+                totalCloudCasesCount={totalCloudCasesCount}
+                onLoadMoreCases={loadMoreCases}
               />
             )}
 

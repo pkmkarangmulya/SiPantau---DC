@@ -209,7 +209,7 @@ export function handleFirestoreError(
 
 export async function testConnection(): Promise<void> {
   try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
+    await getDocFromServer(doc(db, 'app_settings', 'global'));
   } catch (error) {
     if (
       error instanceof Error &&
@@ -221,8 +221,6 @@ export async function testConnection(): Promise<void> {
     }
   }
 }
-
-void testConnection();
 
 // ---------------------------------------------------------------------------
 // Blueprint-Synchronized Sanitizers (Matches firebase-blueprint.json & firestore.rules)
@@ -342,6 +340,19 @@ export function buildPuskesmasFirestoreFields(pkm: Puskesmas) {
         ? ('rs_klinik' as const)
         : ('puskesmas' as const),
     updatedAt: serverTimestamp(),
+  };
+}
+
+export function buildPuskesmasCreateFields(
+  pkm: Puskesmas,
+  ownerId?: string
+) {
+  const base = buildPuskesmasFirestoreFields(pkm);
+  const cleanOwnerId = ownerId ? sanitizeOptionalId(ownerId) : '';
+  return {
+    id: sanitizeId(pkm.id),
+    ...base,
+    ...(cleanOwnerId ? { ownerId: cleanOwnerId } : {}),
   };
 }
 

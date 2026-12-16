@@ -125,11 +125,30 @@ export function getReadableFirestoreErrorMessage(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err);
   let extracted = raw;
   let pathHint = '';
+  let authSummary = '';
+  let isLikelyNonAdminAuth = false;
+
   try {
     const parsed = JSON.parse(raw) as Partial<FirestoreErrorInfo>;
     if (parsed && typeof parsed.error === 'string') {
       extracted = parsed.error;
       if (parsed.path) pathHint = ` (${parsed.path})`;
+      const authEmail = (parsed.authInfo?.email || '').trim().toLowerCase();
+      const verified = parsed.authInfo?.emailVerified;
+      const uid = parsed.authInfo?.userId;
+      if (!uid) {
+        authSummary = ' [Firebase Auth: belum login]';
+        isLikelyNonAdminAuth = true;
+      } else {
+        const isBootAdminEmail =
+          authEmail === 'super_admin@sismonev-dbd.internal' ||
+          (authEmail === BOOTSTRAPPED_ADMIN_EMAIL && verified === true) ||
+          (authEmail === 'superadmin@dinkes.garutkab.go.id' && verified === true);
+        if (!isBootAdminEmail) {
+          isLikelyNonAdminAuth = true;
+        }
+        authSummary = ` [Auth: ${authEmail || uid}${verified ? ' (terverifikasi)' : ''}]`;
+      }
     }
   } catch {
     // Plain message
@@ -140,7 +159,10 @@ export function getReadableFirestoreErrorMessage(err: unknown): string {
     lower.includes('permission-denied') ||
     lower.includes('missing or insufficient permissions')
   ) {
-    return `Izin Firestore ditolak${pathHint}. Pastikan akun admin sudah login ke Firebase Auth, domain publik terdaftar di Authorized domains, dan firestore.rules terbaru telah di-Publish.`;
+    if (isLikelyNonAdminAuth && authSummary) {
+      return `Izin Firestore ditolak${pathHint}${authSummary}. Menautkan email di profil tidak mengubah akun login Firebase Auth; untuk akses Admin Cloud Firestore penuh, login menggunakan username "Super_Admin" atau Google "${BOOTSTRAPPED_ADMIN_EMAIL}" dan pastikan firestore.rules telah di-Publish (project: ${resolvedFirebaseConfig.projectId}).`;
+    }
+    return `Izin Firestore ditolak${pathHint}${authSummary}. Pastikan domain web terdaftar di Firebase Authentication → Authorized domains dan firestore.rules terbaru telah di-Publish pada project "${resolvedFirebaseConfig.projectId}" (database: "${resolvedFirebaseConfig.firestoreDatabaseId}").`;
   }
   if (lower.includes('unauthenticated')) {
     return 'Sesi Firebase Auth belum aktif atau kedaluwarsa. Silakan login ulang.';

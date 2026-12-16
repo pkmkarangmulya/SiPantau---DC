@@ -69,6 +69,8 @@ export default function App() {
     portalLogos,
     systemSettings,
     firebaseConnected,
+    isFirebaseAdmin,
+    firebaseAuthEmail,
     hasLinkedEmail,
     cloudSynced,
     authReady,
@@ -1169,13 +1171,30 @@ export default function App() {
             >
               <span className="font-medium">{syncError}</span>
               <div className="flex items-center gap-2 shrink-0">
-                {currentUser.role === 'dinkes' && firebaseConnected && (
+                {isFirebaseAdmin && firebaseConnected && (
                   <button
                     type="button"
                     onClick={() => void retryCloudSync()}
                     className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white font-semibold transition-colors"
                   >
                     Coba Sinkronkan Ulang
+                  </button>
+                )}
+                {!isFirebaseAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void loginWithGoogle('dinkes').then((res) => {
+                        if (res.ok) {
+                          showToast('Login Google Admin berhasil. Otoritas Cloud Firestore aktif.');
+                        } else if (res.error) {
+                          showToast(res.error);
+                        }
+                      });
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white font-semibold transition-colors"
+                  >
+                    Masuk Google Admin
                   </button>
                 )}
                 <button
@@ -1564,8 +1583,11 @@ export default function App() {
                 rawAccount={rawAccount}
                 dinkesSettings={dinkesPageCfg}
                 firebaseConnected={firebaseConnected}
+                isFirebaseAdmin={isFirebaseAdmin}
+                firebaseAuthEmail={firebaseAuthEmail}
                 cloudSynced={cloudSynced}
                 hasLinkedEmail={hasLinkedEmail}
+                onConnectGoogleAdmin={() => loginWithGoogle('dinkes')}
                 onUpdateDinkesSettings={updateDinkesPageSettings}
                 onUpdateAccountProfile={(payload) => {
                   const res = updateAccountProfile(payload);
@@ -1598,8 +1620,11 @@ export default function App() {
                   rawAccount={rawAccount}
                   dinkesSettings={dinkesPageCfg}
                   firebaseConnected={firebaseConnected}
+                  isFirebaseAdmin={isFirebaseAdmin}
+                  firebaseAuthEmail={firebaseAuthEmail}
                   cloudSynced={cloudSynced}
                   hasLinkedEmail={hasLinkedEmail}
+                  onConnectGoogleAdmin={() => loginWithGoogle('dinkes')}
                   onUpdateDinkesSettings={updateDinkesPageSettings}
                   onUpdateAccountProfile={(payload) => {
                     const res = updateAccountProfile(payload);

@@ -20,8 +20,11 @@ export interface DinkesProfileViewProps {
   rawAccount?: UserAccount | null;
   dinkesSettings?: DinkesPageSettings;
   firebaseConnected?: boolean;
+  isFirebaseAdmin?: boolean;
+  firebaseAuthEmail?: string | null;
   cloudSynced?: boolean;
   hasLinkedEmail?: boolean;
+  onConnectGoogleAdmin?: () => Promise<{ ok: boolean; error?: string }>;
   onUpdateDinkesSettings?: (patch: Partial<DinkesPageSettings>) => void;
   onUpdateAccountProfile?: (payload: {
     name: string;
@@ -44,8 +47,11 @@ export function DinkesProfileView({
   rawAccount,
   dinkesSettings = DEFAULT_DINKES_PAGE_SETTINGS,
   firebaseConnected = false,
+  isFirebaseAdmin = false,
+  firebaseAuthEmail = null,
   cloudSynced = false,
   hasLinkedEmail = false,
+  onConnectGoogleAdmin,
   onUpdateDinkesSettings,
   onUpdateAccountProfile,
   onChangePassword,
@@ -64,6 +70,7 @@ export function DinkesProfileView({
 
   const [linkEmailInput, setLinkEmailInput] = useState(accountSource.email || '');
   const [linkLoading, setLinkLoading] = useState(false);
+  const [googleAuthLoading, setGoogleAuthLoading] = useState(false);
   const [linkMsg, setLinkMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(
     null
   );
@@ -226,9 +233,9 @@ export function DinkesProfileView({
                 <span className="font-mono font-semibold text-kemenkes-900">
                   {accountSource.username || '-'}
                 </span>{' '}
-                · UID:{' '}
+                · Auth:{' '}
                 <span className="font-mono text-slate-700">
-                  {accountSource.id}
+                  {firebaseAuthEmail || 'Lokal'}
                 </span>
               </p>
             </div>
@@ -238,7 +245,9 @@ export function DinkesProfileView({
             <span
               className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 border ${
                 firebaseConnected
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  ? isFirebaseAdmin
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    : 'bg-amber-50 border-amber-200 text-amber-800'
                   : 'bg-amber-50 border-amber-200 text-amber-800'
               }`}
             >
@@ -249,9 +258,11 @@ export function DinkesProfileView({
               )}
               <span>
                 {firebaseConnected
-                  ? cloudSynced
-                    ? 'Cloud Firestore Terhubung & Tersinkron'
-                    : 'Firebase Auth Aktif'
+                  ? isFirebaseAdmin
+                    ? cloudSynced
+                      ? 'Admin Cloud Tersinkron'
+                      : 'Admin Cloud Aktif'
+                    : 'Auth Aktif (Non-Admin Cloud)'
                   : 'Mode Lokal'}
               </span>
             </span>
@@ -266,12 +277,45 @@ export function DinkesProfileView({
               <Mail className="w-3.5 h-3.5" />
               <span>
                 {hasLinkedEmail && accountSource.email
-                  ? `Email Tertaut: ${accountSource.email}`
+                  ? `Email Profil: ${accountSource.email}`
                   : 'Belum Menautkan Email'}
               </span>
             </span>
           </div>
         </div>
+
+        {firebaseConnected && !isFirebaseAdmin && (
+          <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-950 text-xs flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-1 max-w-2xl">
+              <p className="font-bold">
+                Kredensial Firebase Auth Saat Ini Belum Memiliki Otoritas Admin Cloud
+              </p>
+              <p className="leading-relaxed text-amber-900">
+                Akun yang login saat ini ({firebaseAuthEmail || accountSource.username}) hanya menyimpan email tautan di dokumen profil Firestore (<code className="font-mono">users/{accountSource.id}</code>). Untuk seeding database &amp; hak kelola penuh Admin Cloud Firestore, masuk dengan username <strong>Super_Admin</strong> atau tombol Google Admin (<span className="font-mono">rizkinurul71@gmail.com</span>).
+              </p>
+            </div>
+            {onConnectGoogleAdmin && (
+              <button
+                type="button"
+                disabled={googleAuthLoading}
+                onClick={() => {
+                  setGoogleAuthLoading(true);
+                  setLinkMsg(null);
+                  void onConnectGoogleAdmin()
+                    .then((res) => {
+                      if (!res.ok && res.error) {
+                        setLinkMsg({ type: 'err', text: res.error });
+                      }
+                    })
+                    .finally(() => setGoogleAuthLoading(false));
+                }}
+                className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-semibold transition-colors shrink-0 disabled:opacity-50"
+              >
+                {googleAuthLoading ? 'Menghubungkan...' : 'Masuk Google Admin'}
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Form Penautan Email Setelah Login */}
         {onLinkEmail && (

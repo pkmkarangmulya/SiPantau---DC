@@ -52,7 +52,7 @@ import {
   truncateBounded,
   truncateNonEmpty,
 } from '../firebase';
-import { INITIAL_ACCOUNTS } from '../data/seedData';
+import { INITIAL_ACCOUNTS, INITIAL_CASES } from '../data/seedData';
 import {
   DbdCase,
   KabupatenKota,
@@ -606,7 +606,23 @@ export async function fetchPublicBootstrapData(): Promise<PublicBootstrapPayload
   return result;
 }
 
+const resolveInFlightMap = new Map<string, Promise<ResolvedFirebaseSession>>();
+
 export async function resolveOrBootstrapFirebaseUser(
+  user: User
+): Promise<ResolvedFirebaseSession> {
+  const existingPromise = resolveInFlightMap.get(user.uid);
+  if (existingPromise) {
+    return existingPromise;
+  }
+  const promise = resolveOrBootstrapFirebaseUserImpl(user).finally(() => {
+    resolveInFlightMap.delete(user.uid);
+  });
+  resolveInFlightMap.set(user.uid, promise);
+  return promise;
+}
+
+async function resolveOrBootstrapFirebaseUserImpl(
   user: User
 ): Promise<ResolvedFirebaseSession> {
   const email = (user.email ?? '').trim().toLowerCase();
@@ -614,7 +630,7 @@ export async function resolveOrBootstrapFirebaseUser(
   const usernameGuess = isSynthetic ? email.split('@')[0] : '';
   const isSuperAdminEmail =
     email === 'super_admin@sismonev-dbd.internal' ||
-    email === 'superadmin@dinkes.garutkab.go.id';
+    (Boolean(user.emailVerified) && email === 'superadmin@dinkes.garutkab.go.id');
   const isBootstrappedAdmin =
     (Boolean(user.emailVerified) && email === BOOTSTRAPPED_ADMIN_EMAIL) ||
     isSuperAdminEmail;
@@ -694,7 +710,7 @@ export async function resolveOrBootstrapFirebaseUser(
         displayName: String(
           d.displayName || user.displayName || docUsername || 'Petugas'
         ),
-        role: isBootstrappedAdmin
+        role: isAdmin
           ? 'dinkes'
           : d.role === 'dinkes'
             ? 'dinkes'
@@ -709,6 +725,12 @@ export async function resolveOrBootstrapFirebaseUser(
         kecamatanId: d.kecamatanId ? String(d.kecamatanId) : '',
         kabupatenKotaId: d.kabupatenKotaId ? String(d.kabupatenKotaId) : '',
       };
+      if (isAdmin && d.role !== 'dinkes') {
+        await updateDoc(userDocRef, {
+          role: 'dinkes',
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
+      }
       if (!profileData.puskesmasId && inviteData?.puskesmasId) {
         profileData = {
           ...profileData,
@@ -1248,28 +1270,32 @@ export async function linkOrUpdateEmailToAccount(
   }
 
   const uid = currentUser.uid;
-  const isCurrentSynthetic = isSyntheticEmail(currentUser.email || '');
+  const authEmailLower = (currentUser.email || '').trim().toLowerCase();
+  const isCurrentSynthetic = isSyntheticEmail(authEmailLower);
+  const isCurrentBootstrappedAdmin =
+    authEmailLower === 'super_admin@sismonev-dbd.internal' ||
+    (Boolean(currentUser.emailVerified) &&
+      (authEmailLower === BOOTSTRAPPED_ADMIN_EMAIL ||
+        authEmailLower === 'superadmin@dinkes.garutkab.go.id'));
 
   try {
     const userDocRef = doc(db, 'users', uid);
     const privateDocRef = doc(db, 'users', uid, 'private', 'info');
 
-    await updateDoc(userDocRef, {
-      email: cleanEmail,
-      hasLinkedEmail: true,
-      updatedAt: serverTimestamp(),
-    }).catch(async () => {
-      await setDoc(
-        userDocRef,
-        {
-          uid,
-          email: cleanEmail,
-          hasLinkedEmail: true,
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true }
-      );
-    });
+    try {
+      await updateDoc(userDocRef, {
+        email: cleanEmail,
+        hasLinkedEmail: true,
+        updatedAt: serverTimestamp(),
+      });
+    } catch {
+      await resolveOrBootstrapFirebaseUser(currentUser);
+      await updateDoc(userDocRef, {
+        email: cleanEmail,
+        hasLinkedEmail: true,
+        updatedAt: serverTimestamp(),
+      });
+    }
 
     await setDoc(
       privateDocRef,
@@ -1305,11 +1331,16 @@ export async function linkOrUpdateEmailToAccount(
     }
   }
 
+  const extraAdminHint =
+    !isCurrentBootstrappedAdmin && cleanEmail === BOOTSTRAPPED_ADMIN_EMAIL
+      ? ' Catatan: Penautan ini menyimpan email kontak di profil Firestore, tetapi otoritas Admin Cloud Firestore tetap menggunakan kredensial login Firebase Auth (gunakan tombol "Masuk Google Admin" atau akun "Super_Admin" untuk akses admin penuh).'
+      : '';
+
   return {
     ok: true,
     message: authUpdated
       ? `Alamat email "${cleanEmail}" berhasil ditautkan ke profil database dan kredensial Firebase.`
-      : `Alamat email "${cleanEmail}" berhasil ditautkan ke profil akun Anda di Cloud Firestore. Anda tetap dapat login menggunakan username.`,
+      : `Alamat email "${cleanEmail}" berhasil ditautkan ke profil akun Anda di Cloud Firestore.${extraAdminHint}`,
   };
 }
 
@@ -1394,6 +1425,31 @@ export async function seedInitialFirestoreIfNeeded(
   const rawUid = currentAuthUser.uid;
   const uid = sanitizeId(rawUid);
 
+  // Pastikan marker admin & profil user sudah tercatat sebelum operasi seeding
+  const authEmail = (currentAuthUser.email ?? '').trim().toLowerCase();
+  const isBootstrappedAuth =
+    authEmail === 'super_admin@sismonev-dbd.internal' ||
+    (Boolean(currentAuthUser.emailVerified) &&
+      (authEmail === BOOTSTRAPPED_ADMIN_EMAIL ||
+        authEmail === 'superadmin@dinkes.garutkab.go.id'));
+
+  if (isBootstrappedAuth) {
+    try {
+      const adminRef = doc(db, 'admins', rawUid);
+      const adminSnap = await getDoc(adminRef);
+      if (!adminSnap.exists()) {
+        await setDoc(adminRef, {
+          uid,
+          email: truncateBounded(session.profile.email || authEmail, 160, authEmail),
+          username: session.profile.username || 'Super_Admin',
+          grantedAt: serverTimestamp(),
+        });
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `admins/${rawUid}`);
+    }
+  }
+
   const manifestRef = doc(db, 'sync_manifest', 'state');
   let manifestExists = false;
   let manifestVersion = 1;
@@ -1410,6 +1466,9 @@ export async function seedInitialFirestoreIfNeeded(
   } catch {
     // Proceed if check fails cleanly
   }
+
+  const casesToSeed =
+    payload.cases.length > 0 || manifestExists ? payload.cases : INITIAL_CASES;
 
   // Batch Stage 1: Master Wilayah & Puskesmas (required for cross-collection exists rules)
   try {
@@ -1530,14 +1589,19 @@ export async function seedInitialFirestoreIfNeeded(
       ['tglSakit', typeof d.tanggalSakit === 'string' && d.tanggalSakit.length >= 8 && d.tanggalSakit.length <= 20],
       ['tglMasuk', typeof d.tanggalMasukFaskes === 'string' && d.tanggalMasukFaskes.length >= 8 && d.tanggalMasukFaskes.length <= 20],
       ['tglLapor', typeof d.tanggalLapor === 'string' && d.tanggalLapor.length >= 8 && d.tanggalLapor.length <= 20],
+      ['isBackdate', d.isBackdate === undefined || typeof d.isBackdate === 'boolean'],
+      ['bdPropDate', d.backdateProposedDate === undefined || (typeof d.backdateProposedDate === 'string' && d.backdateProposedDate.length <= 20)],
+      ['bdReason', d.backdateReason === undefined || (typeof d.backdateReason === 'string' && d.backdateReason.length <= 200)],
       ['backdateStatus', d.backdateStatus === undefined || ['Menunggu Persetujuan Dinkes', 'Disetujui', 'Ditolak', ''].includes(String(d.backdateStatus))],
       ['epi', typeof d.mingguEpidemiologi === 'number' && d.mingguEpidemiologi >= 1 && d.mingguEpidemiologi <= 53],
       ['tahun', typeof d.tahun === 'number' && d.tahun >= 2000 && d.tahun <= 2100],
       ['diag', ['DD', 'DBD', 'SSD', 'Suspek'].includes(String(d.diagnosis))],
       ['statusAkhir', ['Dirawat', 'Sembuh', 'Meninggal'].includes(String(d.statusAkhir))],
+      ['tglAkhir', d.tanggalAkhirPemantauan === undefined || (typeof d.tanggalAkhirPemantauan === 'string' && d.tanggalAkhirPemantauan.length <= 20)],
       ['monStatus', d.monitoringStatus === undefined || ['Aktif Dipantau', 'Selesai Pemantauan'].includes(String(d.monitoringStatus))],
-      ['monLogs', d.monitoringLogs === undefined || (Array.isArray(d.monitoringLogs) && d.monitoringLogs.length <= 60)],
+      ['monLogs', d.monitoringLogs === undefined || (Array.isArray(d.monitoringLogs) && d.monitoringLogs.length <= 60 && (d.monitoringLogs.length === 0 || (typeof d.monitoringLogs[0] === 'object' && d.monitoringLogs[0] !== null)))],
       ['verif', ['Menunggu Verifikasi', 'Terverifikasi', 'Perlu Revisi'].includes(String(d.verificationStatus))],
+      ['klb', d.isKlbFlag === undefined || typeof d.isKlbFlag === 'boolean'],
       ['repName', typeof d.reportedByName === 'string' && d.reportedByName.length >= 1 && d.reportedByName.length <= 120],
       ['catatan', d.catatan === undefined || (typeof d.catatan === 'string' && d.catatan.length <= 500)],
       ['verNote', d.verificationNote === undefined || (typeof d.verificationNote === 'string' && d.verificationNote.length <= 500)],
@@ -1546,9 +1610,10 @@ export async function seedInitialFirestoreIfNeeded(
       ['cat', d.caseCategories === undefined || (Array.isArray(d.caseCategories) && d.caseCategories.length <= 3 && d.caseCategories.every((x) => ['Dengue', 'Chikungunya', 'Malaria'].includes(String(x))))],
       ['catDiag', d.categoryDiagnoses === undefined || (typeof d.categoryDiagnoses === 'object' && d.categoryDiagnoses !== null && !Array.isArray(d.categoryDiagnoses) && Object.keys(d.categoryDiagnoses).length <= 5)],
       ['labKeys', labReq.every((k) => k in lab) && Object.keys(lab).every((k) => labAllow.has(k))],
-      ['labVals', typeof lab.trombosit === 'number' && lab.trombosit >= 0 && lab.trombosit <= 2000000 && typeof lab.hematokrit === 'number' && lab.hematokrit >= 0 && lab.hematokrit <= 100 && labStatuses.includes(String(lab.ns1)) && labStatuses.includes(String(lab.igmIgg)) && (lab.malariaMikroskopis === undefined || malariaStatuses.includes(String(lab.malariaMikroskopis)))],
+      ['labVals', typeof lab.trombosit === 'number' && lab.trombosit >= 0 && lab.trombosit <= 2000000 && typeof lab.hematokrit === 'number' && lab.hematokrit >= 0 && lab.hematokrit <= 100 && labStatuses.includes(String(lab.ns1)) && labStatuses.includes(String(lab.igmIgg)) && (lab.chikungunyaIgm === undefined || labStatuses.includes(String(lab.chikungunyaIgm))) && (lab.chikungunyaPcr === undefined || labStatuses.includes(String(lab.chikungunyaPcr))) && (lab.malariaRdt === undefined || labStatuses.includes(String(lab.malariaRdt))) && (lab.malariaMikroskopis === undefined || malariaStatuses.includes(String(lab.malariaMikroskopis)))],
       ['peKeys', peReq.every((k) => k in pe) && Object.keys(pe).every((k) => peAllow.has(k))],
-      ['peVals', ['Sudah PE', 'Belum PE'].includes(String(pe.statusPe)) && typeof pe.rumahDiperiksa === 'number' && typeof pe.rumahPositifJentik === 'number' && typeof pe.abj === 'number' && Array.isArray(pe.tindakLanjut) && pe.tindakLanjut.length <= 4 && pe.tindakLanjut.every((t) => ['PSN 3M Plus', 'Larvasidasi', 'Fogging Fokus', 'Penyuluhan'].includes(String(t)))],
+      ['peVals', ['Sudah PE', 'Belum PE'].includes(String(pe.statusPe)) && (pe.tanggalPe === undefined || (typeof pe.tanggalPe === 'string' && pe.tanggalPe.length <= 20)) && typeof pe.rumahDiperiksa === 'number' && pe.rumahDiperiksa >= 0 && pe.rumahDiperiksa <= 100000 && typeof pe.rumahPositifJentik === 'number' && pe.rumahPositifJentik >= 0 && pe.rumahPositifJentik <= 100000 && typeof pe.abj === 'number' && pe.abj >= 0 && pe.abj <= 100 && Array.isArray(pe.tindakLanjut) && pe.tindakLanjut.length <= 4 && pe.tindakLanjut.every((t) => ['PSN 3M Plus', 'Larvasidasi', 'Fogging Fokus', 'Penyuluhan'].includes(String(t))) && (pe.kesimpulanPe === undefined || (typeof pe.kesimpulanPe === 'string' && pe.kesimpulanPe.length <= 300))],
+      ['timestamps', Boolean(d.createdAt) && Boolean(d.updatedAt)],
     ];
     const failed = checks.filter(([, ok]) => !ok).map(([name]) => name);
     return failed.length > 0 ? failed.join(',') : 'none';
@@ -1735,7 +1800,7 @@ export async function seedInitialFirestoreIfNeeded(
     string,
     BatchWriteOp & { docId?: string; createData?: Record<string, unknown> }
   >();
-  payload.cases.forEach((c) => {
+  casesToSeed.forEach((c) => {
     const docId = sanitizeId(c.id);
     const caseFields = buildCaseFirestoreUpdatableFields({ ...c, id: docId }, true);
     const fullCaseData: Record<string, unknown> = {

@@ -426,7 +426,9 @@ export function useDbdStore() {
             boot.publicCases !== undefined &&
             boot.publicCases.length > 0
               ? boot.publicCases
-              : prev.cases;
+              : !boot.cloudInitialized && prev.cases.length === 0
+                ? INITIAL_CASES
+                : prev.cases;
           return {
             ...prev,
             cases: nextCases,
@@ -451,7 +453,7 @@ export function useDbdStore() {
             systemSettings: boot.systemSettings ?? prev.systemSettings,
             portalLogos:
               boot.portalLogos !== undefined ? boot.portalLogos : prev.portalLogos,
-            cloudAuthoritative: boot.cloudInitialized || prev.cloudAuthoritative,
+            cloudAuthoritative: boot.cloudInitialized,
           };
         });
       })
@@ -3206,6 +3208,7 @@ export function useDbdStore() {
     systemSettings: state.systemSettings,
     firebaseConnected: Boolean(firebaseSession),
     isFirebaseAdmin: Boolean(firebaseSession?.isAdmin),
+    firebaseAuthEmail: firebaseSession?.firebaseUser.email || null,
     hasLinkedEmail: Boolean(
       firebaseSession?.privateInfo.hasLinkedEmail ||
         firebaseSession?.profile.hasLinkedEmail ||

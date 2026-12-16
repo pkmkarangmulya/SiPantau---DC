@@ -21,34 +21,28 @@ import {
 
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'rizkinurul71@gmail.com';
 
+const envVal = (key: string): string | undefined => {
+  const raw = (import.meta.env?.[key] as string | undefined) ?? '';
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+};
+
 export const resolvedFirebaseConfig = {
-  projectId:
-    (import.meta.env?.VITE_FIREBASE_PROJECT_ID as string | undefined) ||
-    firebaseConfig.projectId,
-  appId:
-    (import.meta.env?.VITE_FIREBASE_APP_ID as string | undefined) ||
-    firebaseConfig.appId,
-  apiKey:
-    (import.meta.env?.VITE_FIREBASE_API_KEY as string | undefined) ||
-    firebaseConfig.apiKey,
-  authDomain:
-    (import.meta.env?.VITE_FIREBASE_AUTH_DOMAIN as string | undefined) ||
-    firebaseConfig.authDomain,
+  projectId: envVal('VITE_FIREBASE_PROJECT_ID') || firebaseConfig.projectId,
+  appId: envVal('VITE_FIREBASE_APP_ID') || firebaseConfig.appId,
+  apiKey: envVal('VITE_FIREBASE_API_KEY') || firebaseConfig.apiKey,
+  authDomain: envVal('VITE_FIREBASE_AUTH_DOMAIN') || firebaseConfig.authDomain,
   firestoreDatabaseId:
-    (import.meta.env?.VITE_FIREBASE_DATABASE_ID as string | undefined) ||
-    firebaseConfig.firestoreDatabaseId,
+    envVal('VITE_FIREBASE_DATABASE_ID') || firebaseConfig.firestoreDatabaseId,
   storageBucket:
-    (import.meta.env?.VITE_FIREBASE_STORAGE_BUCKET as string | undefined) ||
-    firebaseConfig.storageBucket,
+    envVal('VITE_FIREBASE_STORAGE_BUCKET') || firebaseConfig.storageBucket,
   messagingSenderId:
-    (import.meta.env?.VITE_FIREBASE_MESSAGING_SENDER_ID as string | undefined) ||
+    envVal('VITE_FIREBASE_MESSAGING_SENDER_ID') ||
     firebaseConfig.messagingSenderId,
   measurementId:
-    (import.meta.env?.VITE_FIREBASE_MEASUREMENT_ID as string | undefined) ||
-    firebaseConfig.measurementId,
+    envVal('VITE_FIREBASE_MEASUREMENT_ID') || firebaseConfig.measurementId,
   oAuthClientId:
-    (import.meta.env?.VITE_FIREBASE_OAUTH_CLIENT_ID as string | undefined) ||
-    firebaseConfig.oAuthClientId,
+    envVal('VITE_FIREBASE_OAUTH_CLIENT_ID') || firebaseConfig.oAuthClientId,
 };
 
 export const app = initializeApp(resolvedFirebaseConfig);

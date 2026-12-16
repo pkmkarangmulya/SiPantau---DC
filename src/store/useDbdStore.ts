@@ -215,8 +215,21 @@ function loadInitialState(): PersistedState {
           ...missingDefaultAccounts,
         ];
 
+        const hasOnlyDeidentifiedSkeletons =
+          parsed.cases.length > 0 &&
+          parsed.cases.every(
+            (c) =>
+              c.namaPasien === 'Pasien Terlapor' &&
+              c.nik === '-' &&
+              c.kelurahanId === ''
+          );
+        const casesToUse =
+          !isCloudAuth && (parsed.cases.length === 0 || hasOnlyDeidentifiedSkeletons)
+            ? INITIAL_CASES
+            : parsed.cases;
+
         return {
-          cases: parsed.cases,
+          cases: casesToUse,
           kabupatenKota:
             parsed.kabupatenKota.length > 0
               ? parsed.kabupatenKota
@@ -399,7 +412,10 @@ export function useDbdStore() {
         setState((prev) => {
           const isSignedIn = Boolean(auth.currentUser);
           const nextCases =
-            !isSignedIn && boot.publicCases !== undefined
+            !isSignedIn &&
+            boot.cloudInitialized &&
+            boot.publicCases !== undefined &&
+            boot.publicCases.length > 0
               ? boot.publicCases
               : prev.cases;
           return {

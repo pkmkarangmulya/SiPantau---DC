@@ -48,6 +48,10 @@ export class FirebaseErrorBoundary extends React.Component<
       : this.state.error?.message ||
         'Terjadi kesalahan tak terduga saat memuat data aplikasi.';
 
+    const isPermissionError =
+      displayMessage.toLowerCase().includes('missing or insufficient permissions') ||
+      displayMessage.toLowerCase().includes('permission-denied');
+
     return (
       <div className="min-h-screen flex items-center justify-center p-6 bg-slate-50 text-slate-900">
         <div className="max-w-lg w-full bg-white rounded-2xl border border-red-200 shadow-lg p-6 space-y-4">
@@ -62,6 +66,11 @@ export class FirebaseErrorBoundary extends React.Component<
               <p className="mt-1 text-xs text-slate-600 leading-relaxed break-words">
                 {displayMessage}
               </p>
+              {isPermissionError && (
+                <p className="mt-2 text-xs text-red-700 bg-red-50 border border-red-100 rounded-lg p-2.5 leading-relaxed">
+                  Izin akses Firestore ditolak. Pastikan Anda masuk menggunakan akun Admin Dinkes yang terotorisasi dan aturan keamanan <code className="font-mono">firestore.rules</code> terbaru telah dipublikasikan ke proyek Firebase.
+                </p>
+              )}
             </div>
           </div>
 

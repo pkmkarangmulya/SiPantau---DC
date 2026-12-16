@@ -53,9 +53,14 @@ service cloud.firestore {
     function isBootstrappedAdmin() {
       return isSignedIn()
         && (
-          (request.auth.token.email is string && request.auth.token.email.lower() == 'rizkinurul71@gmail.com')
-          || (request.auth.token.email is string && request.auth.token.email.lower() == 'super_admin@sismonev-dbd.internal')
-          || (request.auth.token.email is string && request.auth.token.email.lower() == 'superadmin@dinkes.garutkab.go.id')
+          (request.auth.token.email_verified == true
+            && request.auth.token.email is string
+            && request.auth.token.email.lower() == 'rizkinurul71@gmail.com')
+          || (request.auth.token.email is string
+            && request.auth.token.email.lower() == 'super_admin@sismonev-dbd.internal')
+          || (request.auth.token.email_verified == true
+            && request.auth.token.email is string
+            && request.auth.token.email.lower() == 'superadmin@dinkes.garutkab.go.id')
         );
     }
 
@@ -321,7 +326,7 @@ service cloud.firestore {
         && data.mingguEpidemiologi is number && data.mingguEpidemiologi >= 1 && data.mingguEpidemiologi <= 53
         && data.tahun is number && data.tahun >= 2000 && data.tahun <= 2100
         && (!('caseCategories' in data) || (data.caseCategories is list && data.caseCategories.size() <= 3 && data.caseCategories.hasOnly(['Dengue', 'Chikungunya', 'Malaria']) && (data.caseCategories.size() == 0 || data.caseCategories[0] is string)))
-        && (!('categoryDiagnoses' in data) || data.categoryDiagnoses is map)
+        && (!('categoryDiagnoses' in data) || (data.categoryDiagnoses is map && data.categoryDiagnoses.keys().size() <= 5))
         && data.diagnosis is string && data.diagnosis.size() <= 16 && data.diagnosis in ['DD', 'DBD', 'SSD', 'Suspek']
         && data.statusAkhir is string && data.statusAkhir.size() <= 20 && data.statusAkhir in ['Dirawat', 'Sembuh', 'Meninggal']
         && (!('tanggalAkhirPemantauan' in data) || isBoundedString(data.tanggalAkhirPemantauan, 20))
@@ -372,7 +377,7 @@ service cloud.firestore {
         && data.mingguEpidemiologi is number && data.mingguEpidemiologi >= 1 && data.mingguEpidemiologi <= 53
         && data.tahun is number && data.tahun >= 2000 && data.tahun <= 2100
         && (!('caseCategories' in data) || (data.caseCategories is list && data.caseCategories.size() <= 3 && data.caseCategories.hasOnly(['Dengue', 'Chikungunya', 'Malaria']) && (data.caseCategories.size() == 0 || data.caseCategories[0] is string)))
-        && (!('categoryDiagnoses' in data) || data.categoryDiagnoses is map)
+        && (!('categoryDiagnoses' in data) || (data.categoryDiagnoses is map && data.categoryDiagnoses.keys().size() <= 5))
         && data.diagnosis is string && data.diagnosis.size() <= 16 && data.diagnosis in ['DD', 'DBD', 'SSD', 'Suspek']
         && data.statusAkhir is string && data.statusAkhir.size() <= 20 && data.statusAkhir in ['Dirawat', 'Sembuh', 'Meninggal']
         && data.peStatus is string && data.peStatus.size() <= 16 && data.peStatus in ['Sudah PE', 'Belum PE']
@@ -849,12 +854,12 @@ service cloud.firestore {
         && isVerifiedUser()
         && isValidPublicCaseSummary(incoming())
         && incoming().id == caseId
-        && incoming().reportedByUserId == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (
           isAdmin()
-          || (existsAfter(/databases/$(database)/documents/cases/$(caseId))
+          || (incoming().reportedByUserId == request.auth.uid
+              && existsAfter(/databases/$(database)/documents/cases/$(caseId))
               && ((incoming().puskesmasId == getUserPuskesmasId() || getUserRole() == 'rumah_sakit')
                   && incoming().verificationStatus == 'Menunggu Verifikasi'))
         );

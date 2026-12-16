@@ -587,7 +587,7 @@ export async function fetchPublicBootstrapData(): Promise<PublicBootstrapPayload
       knownIds.publicCases.add(docSnap.id);
       return mapPublicCaseDoc(docSnap.id, docSnap.data());
     });
-    if (result.cloudInitialized || items.length > 0) {
+    if (result.cloudInitialized && items.length > 0) {
       result.publicCases = items;
     }
   }
@@ -1226,7 +1226,15 @@ export async function seedInitialFirestoreIfNeeded(
   forceOverwrite = false
 ): Promise<boolean> {
   if (!session.isAdmin || !session.firebaseUser.emailVerified) return false;
-  const uid = sanitizeId(session.firebaseUser.uid);
+  const currentAuthUser = auth.currentUser;
+  if (!currentAuthUser || currentAuthUser.uid !== session.firebaseUser.uid) {
+    throw new Error(
+      'Sesi autentikasi Firebase belum siap atau tidak cocok. Silakan masuk ulang sebelum sinkronisasi database.'
+    );
+  }
+  await currentAuthUser.getIdToken();
+  const rawUid = currentAuthUser.uid;
+  const uid = sanitizeId(rawUid);
 
   const manifestRef = doc(db, 'sync_manifest', 'state');
   let manifestExists = false;
@@ -1301,36 +1309,88 @@ export async function seedInitialFirestoreIfNeeded(
   ): string => {
     const idRe = /^[a-zA-Z0-9_-]+$/;
     const optIdRe = /^[a-zA-Z0-9_-]*$/;
+    const reqKeys = [
+      'id', 'noRegister', 'nik', 'namaPasien', 'umur', 'jenisKelamin',
+      'alamat', 'rtRw', 'kabupatenKotaId', 'kecamatanId', 'kelurahanId',
+      'puskesmasId', 'faskesPerawat', 'tanggalSakit', 'tanggalMasukFaskes',
+      'tanggalLapor', 'mingguEpidemiologi', 'tahun', 'diagnosis',
+      'statusAkhir', 'lab', 'pe', 'verificationStatus',
+      'reportedByUserId', 'reportedByName', 'createdAt', 'updatedAt',
+    ];
+    const allowedKeys = new Set([
+      'id', 'noRegister', 'nik', 'namaPasien', 'tanggalLahir', 'umur',
+      'kelompokUsia', 'jenisKelamin', 'alamat', 'rtRw',
+      'kabupatenKotaId', 'kecamatanId', 'kelurahanId', 'puskesmasId',
+      'statusPerawatan', 'tipeFaskesPerawat', 'faskesPerawatId',
+      'faskesPerawat', 'tanggalSakit', 'tanggalMasukFaskes', 'tanggalLapor',
+      'isBackdate', 'backdateProposedDate', 'backdateReason', 'backdateStatus',
+      'mingguEpidemiologi', 'tahun', 'caseCategories', 'categoryDiagnoses',
+      'diagnosis', 'statusAkhir', 'tanggalAkhirPemantauan',
+      'monitoringStatus', 'monitoringLogs', 'lab', 'pe',
+      'verificationStatus', 'verificationNote', 'verifiedBy', 'verifiedAt',
+      'isKlbFlag', 'catatan', 'reportedByUserId', 'reportedByName',
+      'createdAt', 'updatedAt',
+    ]);
+    const lab = (d.lab && typeof d.lab === 'object' ? d.lab : {}) as Record<string, unknown>;
+    const pe = (d.pe && typeof d.pe === 'object' ? d.pe : {}) as Record<string, unknown>;
+    const labReq = ['trombosit', 'hematokrit', 'ns1', 'igmIgg'];
+    const labAllow = new Set([...labReq, 'chikungunyaIgm', 'chikungunyaPcr', 'malariaRdt', 'malariaMikroskopis']);
+    const peReq = ['statusPe', 'rumahDiperiksa', 'rumahPositifJentik', 'abj', 'tindakLanjut'];
+    const peAllow = new Set([
+      'statusPe', 'tanggalPe', 'rumahDiperiksa', 'rumahPositifJentik',
+      'abj', 'tindakLanjut', 'kepalaKeluarga', 'noKk', 'noKkBelumDiketahui',
+      'petugasPe', 'jumlahPenderitaDemam', 'jumlahSuspekTambahan',
+      'kontainerDiperiksa', 'kontainerPositif', 'hi', 'ci', 'bi',
+      'jenisTpaPositif', 'daftarSuspek', 'daftarRumah', 'kesimpulanPe',
+    ]);
+    const labStatuses = ['Positif', 'Negatif', 'Belum Diperiksa'];
+    const malariaStatuses = ['Belum Diperiksa', 'Negatif', 'Positif P. falciparum', 'Positif P. vivax', 'Positif Mix'];
+    const missingReq = reqKeys.filter((k) => !(k in d));
+    const extraKeys = Object.keys(d).filter((k) => !allowedKeys.has(k));
     const checks: Array<[string, boolean]> = [
+      ['reqKeys', missingReq.length === 0],
+      ['extraKeys', extraKeys.length === 0],
       ['id_match', d.id === expectedId && typeof d.id === 'string' && idRe.test(d.id)],
       ['uid_match', d.reportedByUserId === expectedUid && typeof d.reportedByUserId === 'string' && idRe.test(d.reportedByUserId)],
       ['noReg', typeof d.noRegister === 'string' && d.noRegister.length >= 1 && d.noRegister.length <= 64],
       ['nik', typeof d.nik === 'string' && d.nik.length >= 1 && d.nik.length <= 32],
       ['nama', typeof d.namaPasien === 'string' && d.namaPasien.length >= 1 && d.namaPasien.length <= 120],
+      ['tglLahir', d.tanggalLahir === undefined || (typeof d.tanggalLahir === 'string' && d.tanggalLahir.length <= 20)],
       ['jk', d.jenisKelamin === 'L' || d.jenisKelamin === 'P'],
       ['umur', typeof d.umur === 'number' && d.umur >= 0 && d.umur <= 150],
+      ['kelUsia', d.kelompokUsia === undefined || (typeof d.kelompokUsia === 'string' && d.kelompokUsia.length <= 32)],
       ['alamat', typeof d.alamat === 'string' && d.alamat.length >= 1 && d.alamat.length <= 300],
+      ['rtRw', typeof d.rtRw === 'string' && d.rtRw.length <= 24],
       ['kab', typeof d.kabupatenKotaId === 'string' && idRe.test(d.kabupatenKotaId)],
       ['kec', typeof d.kecamatanId === 'string' && idRe.test(d.kecamatanId)],
       ['kel', typeof d.kelurahanId === 'string' && idRe.test(d.kelurahanId)],
       ['pkm', typeof d.puskesmasId === 'string' && idRe.test(d.puskesmasId)],
+      ['statusPerawatan', d.statusPerawatan === undefined || ['Rawat Jalan', 'Rawat Inap'].includes(String(d.statusPerawatan))],
+      ['tipeFaskes', d.tipeFaskesPerawat === undefined || ['Puskesmas DTP', 'Rumah Sakit', ''].includes(String(d.tipeFaskesPerawat))],
       ['faskesId', d.faskesPerawatId === undefined || (typeof d.faskesPerawatId === 'string' && optIdRe.test(d.faskesPerawatId))],
       ['faskes', typeof d.faskesPerawat === 'string' && d.faskesPerawat.length >= 1 && d.faskesPerawat.length <= 160],
       ['tglSakit', typeof d.tanggalSakit === 'string' && d.tanggalSakit.length >= 8 && d.tanggalSakit.length <= 20],
       ['tglMasuk', typeof d.tanggalMasukFaskes === 'string' && d.tanggalMasukFaskes.length >= 8 && d.tanggalMasukFaskes.length <= 20],
       ['tglLapor', typeof d.tanggalLapor === 'string' && d.tanggalLapor.length >= 8 && d.tanggalLapor.length <= 20],
+      ['backdateStatus', d.backdateStatus === undefined || ['Menunggu Persetujuan Dinkes', 'Disetujui', 'Ditolak', ''].includes(String(d.backdateStatus))],
       ['epi', typeof d.mingguEpidemiologi === 'number' && d.mingguEpidemiologi >= 1 && d.mingguEpidemiologi <= 53],
       ['tahun', typeof d.tahun === 'number' && d.tahun >= 2000 && d.tahun <= 2100],
       ['diag', ['DD', 'DBD', 'SSD', 'Suspek'].includes(String(d.diagnosis))],
       ['statusAkhir', ['Dirawat', 'Sembuh', 'Meninggal'].includes(String(d.statusAkhir))],
+      ['monStatus', d.monitoringStatus === undefined || ['Aktif Dipantau', 'Selesai Pemantauan'].includes(String(d.monitoringStatus))],
+      ['monLogs', d.monitoringLogs === undefined || (Array.isArray(d.monitoringLogs) && d.monitoringLogs.length <= 60)],
       ['verif', ['Menunggu Verifikasi', 'Terverifikasi', 'Perlu Revisi'].includes(String(d.verificationStatus))],
       ['repName', typeof d.reportedByName === 'string' && d.reportedByName.length >= 1 && d.reportedByName.length <= 120],
-      ['catatan', typeof d.catatan === 'string' && d.catatan.length <= 500],
-      ['verNote', typeof d.verificationNote === 'string' && d.verificationNote.length <= 500],
-      ['verBy', typeof d.verifiedBy === 'string' && d.verifiedBy.length <= 120],
-      ['verAt', typeof d.verifiedAt === 'string' && d.verifiedAt.length <= 32],
-      ['cat', Array.isArray(d.caseCategories) && d.caseCategories.length <= 3 && d.caseCategories.every((x) => ['Dengue', 'Chikungunya', 'Malaria'].includes(String(x)))],
-      ['pe', typeof d.pe === 'object' && d.pe !== null && Array.isArray((d.pe as Record<string, unknown>).tindakLanjut) && ((d.pe as Record<string, unknown>).tindakLanjut as unknown[]).every((t) => ['PSN 3M Plus', 'Larvasidasi', 'Fogging Fokus', 'Penyuluhan'].includes(String(t)))],
+      ['catatan', d.catatan === undefined || (typeof d.catatan === 'string' && d.catatan.length <= 500)],
+      ['verNote', d.verificationNote === undefined || (typeof d.verificationNote === 'string' && d.verificationNote.length <= 500)],
+      ['verBy', d.verifiedBy === undefined || (typeof d.verifiedBy === 'string' && d.verifiedBy.length <= 120)],
+      ['verAt', d.verifiedAt === undefined || (typeof d.verifiedAt === 'string' && d.verifiedAt.length <= 32)],
+      ['cat', d.caseCategories === undefined || (Array.isArray(d.caseCategories) && d.caseCategories.length <= 3 && d.caseCategories.every((x) => ['Dengue', 'Chikungunya', 'Malaria'].includes(String(x))))],
+      ['catDiag', d.categoryDiagnoses === undefined || (typeof d.categoryDiagnoses === 'object' && d.categoryDiagnoses !== null && !Array.isArray(d.categoryDiagnoses) && Object.keys(d.categoryDiagnoses).length <= 5)],
+      ['labKeys', labReq.every((k) => k in lab) && Object.keys(lab).every((k) => labAllow.has(k))],
+      ['labVals', typeof lab.trombosit === 'number' && lab.trombosit >= 0 && lab.trombosit <= 2000000 && typeof lab.hematokrit === 'number' && lab.hematokrit >= 0 && lab.hematokrit <= 100 && labStatuses.includes(String(lab.ns1)) && labStatuses.includes(String(lab.igmIgg)) && (lab.malariaMikroskopis === undefined || malariaStatuses.includes(String(lab.malariaMikroskopis)))],
+      ['peKeys', peReq.every((k) => k in pe) && Object.keys(pe).every((k) => peAllow.has(k))],
+      ['peVals', ['Sudah PE', 'Belum PE'].includes(String(pe.statusPe)) && typeof pe.rumahDiperiksa === 'number' && typeof pe.rumahPositifJentik === 'number' && typeof pe.abj === 'number' && Array.isArray(pe.tindakLanjut) && pe.tindakLanjut.length <= 4 && pe.tindakLanjut.every((t) => ['PSN 3M Plus', 'Larvasidasi', 'Fogging Fokus', 'Penyuluhan'].includes(String(t)))],
     ];
     const failed = checks.filter(([, ok]) => !ok).map(([name]) => name);
     return failed.length > 0 ? failed.join(',') : 'none';
@@ -1523,7 +1583,7 @@ export async function seedInitialFirestoreIfNeeded(
     const fullCaseData: Record<string, unknown> = {
       id: docId,
       noRegister: truncateNonEmpty(c.noRegister, 64, 'DBD-2026-0001'),
-      reportedByUserId: session.firebaseUser.uid,
+      reportedByUserId: rawUid,
       reportedByName: truncateNonEmpty(
         c.reportedByName || session.profile.displayName || 'Administrator',
         120,
@@ -1556,7 +1616,7 @@ export async function seedInitialFirestoreIfNeeded(
     );
     const fullPubData: Record<string, unknown> = {
       id: docId,
-      reportedByUserId: uid,
+      reportedByUserId: rawUid,
       ...pubFields,
       createdAt: serverTimestamp(),
     };

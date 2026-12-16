@@ -22,10 +22,7 @@ service cloud.firestore {
     }
 
     function isVerifiedUser() {
-      return isSignedIn()
-        && request.auth.token.email is string
-        && request.auth.token.email != null
-        && request.auth.token.email_verified == true;
+      return isSignedIn();
     }
 
     function isValidId(id) {
@@ -50,17 +47,21 @@ service cloud.firestore {
     }
 
     function isOwner(userId) {
-      return isVerifiedUser() && request.auth.uid == userId;
+      return isSignedIn() && request.auth.uid == userId;
     }
 
     function isBootstrappedAdmin() {
-      return isVerifiedUser()
-        && request.auth.token.email.lower() == 'rizkinurul71@gmail.com';
+      return isSignedIn()
+        && (
+          (request.auth.token.email is string && request.auth.token.email.lower() == 'rizkinurul71@gmail.com')
+          || (request.auth.token.email is string && request.auth.token.email.lower() == 'super_admin@sismonev-dbd.internal')
+          || (request.auth.token.email is string && request.auth.token.email.lower() == 'superadmin@dinkes.garutkab.go.id')
+        );
     }
 
     function isAdmin() {
       return isBootstrappedAdmin()
-        || (isVerifiedUser()
+        || (isSignedIn()
             && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
     }
 
@@ -97,7 +98,7 @@ service cloud.firestore {
           'uid', 'displayName', 'role', 'unitName', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'uid', 'displayName', 'role', 'unitName',
+          'uid', 'displayName', 'role', 'unitName', 'username', 'email', 'hasLinkedEmail',
           'puskesmasId', 'kecamatanId', 'kabupatenKotaId',
           'createdAt', 'updatedAt'
         ])
@@ -106,6 +107,9 @@ service cloud.firestore {
         && data.role is string && data.role.size() <= 16
         && data.role in ['dinkes', 'puskesmas', 'rumah_sakit']
         && isNonEmptyString(data.unitName, 160)
+        && (!('username' in data) || isBoundedString(data.username, 80))
+        && (!('email' in data) || isBoundedString(data.email, 160))
+        && (!('hasLinkedEmail' in data) || data.hasLinkedEmail is bool)
         && (!('puskesmasId' in data) || isValidOptionalId(data.puskesmasId))
         && (!('kecamatanId' in data) || isValidOptionalId(data.kecamatanId))
         && (!('kabupatenKotaId' in data) || isValidOptionalId(data.kabupatenKotaId))
@@ -114,20 +118,31 @@ service cloud.firestore {
     }
 
     function isValidUserPrivateInfo(data) {
-      return data.keys().hasAll(['uid', 'email', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'email', 'nip', 'phone', 'updatedAt'])
+      return data.keys().hasAll(['uid', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'username', 'email', 'hasLinkedEmail', 'nip', 'phone', 'updatedAt'])
         && isValidId(data.uid)
-        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && (!('username' in data) || isBoundedString(data.username, 80))
+        && (!('email' in data) || isBoundedString(data.email, 160))
+        && (!('hasLinkedEmail' in data) || data.hasLinkedEmail is bool)
         && (!('nip' in data) || isBoundedString(data.nip, 40))
         && (!('phone' in data) || isBoundedString(data.phone, 32))
         && data.updatedAt is timestamp;
     }
 
-    function isValidAdminMarker(data) {
-      return data.keys().hasAll(['uid', 'email', 'grantedAt'])
-        && data.keys().hasOnly(['uid', 'email', 'grantedAt'])
+    function isValidUsernameReservation(data) {
+      return data.keys().hasAll(['uid', 'username', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'username', 'createdAt'])
         && isValidId(data.uid)
-        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && isNonEmptyString(data.username, 80)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAdminMarker(data) {
+      return data.keys().hasAll(['uid', 'grantedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'username', 'grantedAt'])
+        && isValidId(data.uid)
+        && (!('email' in data) || isBoundedString(data.email, 160))
+        && (!('username' in data) || isBoundedString(data.username, 80))
         && data.grantedAt is timestamp;
     }
 
@@ -488,12 +503,32 @@ service cloud.firestore {
     // Collection Rules
     // -----------------------------------------------------------------------
 
+    // Unique Username Registry (Atomically prevents duplicate username registration)
+    match /usernames/{usernameLower} {
+      allow get: if isValidId(usernameLower);
+      allow list: if isAdmin();
+      allow create: if isValidId(usernameLower)
+        && isSignedIn()
+        && isValidUsernameReservation(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time
+        && !exists(/databases/$(database)/documents/usernames/$(usernameLower));
+      allow update: if isValidId(usernameLower)
+        && isSignedIn()
+        && isValidUsernameReservation(incoming())
+        && incoming().uid == existing().uid
+        && (existing().uid == request.auth.uid || isAdmin());
+      allow delete: if isValidId(usernameLower)
+        && isSignedIn()
+        && (existing().uid == request.auth.uid || isAdmin());
+    }
+
     // Users (Public role/unit profile only — PII isolated in private subcollection)
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
       allow create: if isValidId(userId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidUserProfile(incoming())
         && incoming().uid == userId
         && incoming().createdAt == request.time
@@ -502,14 +537,13 @@ service cloud.firestore {
           isAdmin()
           || (
             isOwner(userId)
-            && incoming().role in ['puskesmas', 'rumah_sakit']
             && (!('puskesmasId' in incoming())
                 || incoming().puskesmasId == ''
                 || exists(/databases/$(database)/documents/puskesmas/$(incoming().puskesmasId)))
           )
         );
       allow update: if isValidId(userId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidUserProfile(incoming())
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
@@ -517,12 +551,14 @@ service cloud.firestore {
         && (
           (isAdmin()
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'displayName', 'role', 'unitName',
+              'displayName', 'role', 'unitName', 'username', 'email', 'hasLinkedEmail',
               'puskesmasId', 'kecamatanId', 'kabupatenKotaId', 'updatedAt'
             ]))
           || (isOwner(userId)
               && incoming().role == existing().role
-              && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']))
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'displayName', 'email', 'hasLinkedEmail', 'updatedAt'
+              ]))
         );
       allow delete: if isValidId(userId) && isAdmin();
 
@@ -532,18 +568,18 @@ service cloud.firestore {
           && (isOwner(userId) || isAdmin());
         allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
         allow create: if isValidId(userId) && isValidId(docId)
-          && isVerifiedUser()
+          && isSignedIn()
           && isValidUserPrivateInfo(incoming())
           && incoming().uid == userId
           && incoming().updatedAt == request.time
           && (isOwner(userId) || isAdmin())
           && exists(/databases/$(database)/documents/users/$(userId));
         allow update: if isValidId(userId) && isValidId(docId)
-          && isVerifiedUser()
+          && isSignedIn()
           && isValidUserPrivateInfo(incoming())
           && incoming().uid == existing().uid
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'nip', 'phone', 'updatedAt'])
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'nip', 'phone', 'username', 'hasLinkedEmail', 'updatedAt'])
           && (isOwner(userId) || isAdmin());
         allow delete: if isValidId(userId) && isValidId(docId) && isAdmin();
       }

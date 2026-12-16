@@ -41,6 +41,17 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]*$"
         },
+        "username": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "hasLinkedEmail": {
+          "type": "boolean"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -63,11 +74,16 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
+        "username": {
+          "type": "string",
+          "maxLength": 80
+        },
         "email": {
           "type": "string",
-          "format": "email",
-          "minLength": 3,
           "maxLength": 160
+        },
+        "hasLinkedEmail": {
+          "type": "boolean"
         },
         "nip": {
           "type": "string",
@@ -82,7 +98,7 @@
           "format": "date-time"
         }
       },
-      "required": ["uid", "email", "updatedAt"]
+      "required": ["uid", "updatedAt"]
     },
     "AdminMarker": {
       "title": "AdminMarker",
@@ -1061,9 +1077,36 @@
         }
       },
       "required": ["id", "seededVersion", "seededByUid", "seededAt"]
+    },
+    "UsernameReservation": {
+      "title": "UsernameReservation",
+      "description": "Unique username registry document to prevent duplicate username registration.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "username": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "username", "createdAt"]
     }
   },
   "firestore": {
+    "/usernames/{usernameLower}": {
+      "schema": { "$ref": "#/entities/UsernameReservation" },
+      "description": "Atomic unique username mapping collection."
+    },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
       "description": "User role and unit assignment document (non-PII)."

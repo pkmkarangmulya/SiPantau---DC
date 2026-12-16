@@ -21,8 +21,38 @@ import {
 
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'rizkinurul71@gmail.com';
 
-export const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const resolvedFirebaseConfig = {
+  projectId:
+    (import.meta.env?.VITE_FIREBASE_PROJECT_ID as string | undefined) ||
+    firebaseConfig.projectId,
+  appId:
+    (import.meta.env?.VITE_FIREBASE_APP_ID as string | undefined) ||
+    firebaseConfig.appId,
+  apiKey:
+    (import.meta.env?.VITE_FIREBASE_API_KEY as string | undefined) ||
+    firebaseConfig.apiKey,
+  authDomain:
+    (import.meta.env?.VITE_FIREBASE_AUTH_DOMAIN as string | undefined) ||
+    firebaseConfig.authDomain,
+  firestoreDatabaseId:
+    (import.meta.env?.VITE_FIREBASE_DATABASE_ID as string | undefined) ||
+    firebaseConfig.firestoreDatabaseId,
+  storageBucket:
+    (import.meta.env?.VITE_FIREBASE_STORAGE_BUCKET as string | undefined) ||
+    firebaseConfig.storageBucket,
+  messagingSenderId:
+    (import.meta.env?.VITE_FIREBASE_MESSAGING_SENDER_ID as string | undefined) ||
+    firebaseConfig.messagingSenderId,
+  measurementId:
+    (import.meta.env?.VITE_FIREBASE_MEASUREMENT_ID as string | undefined) ||
+    firebaseConfig.measurementId,
+  oAuthClientId:
+    (import.meta.env?.VITE_FIREBASE_OAUTH_CLIENT_ID as string | undefined) ||
+    firebaseConfig.oAuthClientId,
+};
+
+export const app = initializeApp(resolvedFirebaseConfig);
+export const db = getFirestore(app, resolvedFirebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });

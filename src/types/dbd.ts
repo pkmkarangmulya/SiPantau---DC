@@ -14,6 +14,7 @@ export interface UserAccount {
   kabupatenKotaId?: string;
   nip: string;
   phone: string;
+  hasLinkedEmail?: boolean;
 }
 
 export interface MediaContentItem {

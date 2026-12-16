@@ -4,6 +4,7 @@ import {
   signInWithPopup,
   signOut,
   updateEmail,
+  updatePassword,
   updateProfile,
   User,
   UserCredential,
@@ -51,6 +52,7 @@ import {
   truncateBounded,
   truncateNonEmpty,
 } from '../firebase';
+import { INITIAL_ACCOUNTS } from '../data/seedData';
 import {
   DbdCase,
   KabupatenKota,
@@ -63,6 +65,15 @@ import {
   UserRole,
 } from '../types/dbd';
 import { mergeSystemSettings } from '../utils/themeRegistry';
+
+const RESERVED_ADMIN_USERNAMES = new Set([
+  'super_admin',
+  'superadmin',
+  'admin',
+  'dinkes',
+  'administrator',
+  'root',
+]);
 
 export const AUTH_INTERNAL_DOMAIN = 'sismonev-dbd.internal';
 
@@ -683,8 +694,9 @@ export async function resolveOrBootstrapFirebaseUser(
         displayName: String(
           d.displayName || user.displayName || docUsername || 'Petugas'
         ),
-        role:
-          d.role === 'dinkes'
+        role: isBootstrappedAdmin
+          ? 'dinkes'
+          : d.role === 'dinkes'
             ? 'dinkes'
             : d.role === 'rumah_sakit'
               ? 'rumah_sakit'
@@ -697,9 +709,6 @@ export async function resolveOrBootstrapFirebaseUser(
         kecamatanId: d.kecamatanId ? String(d.kecamatanId) : '',
         kabupatenKotaId: d.kabupatenKotaId ? String(d.kabupatenKotaId) : '',
       };
-      if (profileData.role === 'dinkes' || docUsername.toLowerCase() === 'super_admin') {
-        isAdmin = true;
-      }
       if (!profileData.puskesmasId && inviteData?.puskesmasId) {
         profileData = {
           ...profileData,
@@ -726,10 +735,7 @@ export async function resolveOrBootstrapFirebaseUser(
       }
     }
 
-    const isSuperAdminUser =
-      isAdmin ||
-      usernameGuess.toLowerCase() === 'super_admin' ||
-      (user.displayName && user.displayName.toLowerCase().includes('super_admin'));
+    const isSuperAdminUser = isBootstrappedAdmin;
 
     const createdProfile: FirebaseUserProfile = isSuperAdminUser
       ? {
@@ -742,8 +748,8 @@ export async function resolveOrBootstrapFirebaseUser(
           username: usernameGuess || 'Super_Admin',
           role: 'dinkes',
           unitName: 'Dinas Kesehatan Kabupaten Garut (Super Admin Akses Penuh)',
-          puskesmasId: 'pkm-garut-1030644',
-          kecamatanId: 'kec-320501',
+          puskesmasId: '',
+          kecamatanId: '',
           kabupatenKotaId: 'kab-3205',
           email: !isSynthetic ? email : '',
           hasLinkedEmail: !isSynthetic && Boolean(email),
@@ -853,13 +859,17 @@ export async function resolveOrBootstrapFirebaseUser(
     }
   }
 
-  if (isAdmin || profileData?.role === 'dinkes') {
+  if (isAdmin) {
     try {
       const markerSnap = await getDoc(adminMarkerRef);
       if (!markerSnap.exists()) {
         await setDoc(adminMarkerRef, {
           uid: sanitizeId(user.uid),
-          email: truncateNonEmpty(email, 160),
+          email: truncateBounded(
+            profileData?.email || (!isSynthetic ? email : email),
+            160,
+            email
+          ),
           username: profileData?.username || usernameGuess,
           grantedAt: serverTimestamp(),
         });
@@ -880,6 +890,7 @@ export async function resolveOrBootstrapFirebaseUser(
     privateInfo: privateData ?? {
       uid: user.uid,
       email: !isSynthetic ? email : '',
+      hasLinkedEmail: !isSynthetic && Boolean(email),
     },
     isAdmin,
     persistedPuskesmasId,
@@ -908,8 +919,8 @@ export async function signUpWithUsernamePassword(
   extras?: SignUpExtras
 ): Promise<ResolvedFirebaseSession> {
   const cleanUsername = username.trim();
-  if (cleanUsername.length < 3) {
-    throw new Error('Username minimal harus terdiri dari 3 karakter.');
+  if (cleanUsername.length < 3 || cleanUsername.length > 64) {
+    throw new Error('Username harus terdiri dari 3 hingga 64 karakter.');
   }
   if (!/^[a-zA-Z0-9_-]+$/.test(cleanUsername)) {
     throw new Error(
@@ -921,41 +932,57 @@ export async function signUpWithUsernamePassword(
   }
 
   const usernameLower = cleanUsername.toLowerCase();
+  if (RESERVED_ADMIN_USERNAMES.has(usernameLower)) {
+    throw new Error(
+      `Username "${cleanUsername}" dicadangkan oleh sistem. Gunakan username lain atau masuk melalui form Login.`
+    );
+  }
+
   const usernameDocRef = doc(db, 'usernames', usernameLower);
 
   // 1. Periksa ketersediaan username unik di Firestore
-  try {
-    const existingSnap = await getDoc(usernameDocRef);
-    if (existingSnap.exists()) {
-      throw new Error(
-        `Username "${cleanUsername}" sudah digunakan oleh akun lain. Silakan pilih username yang berbeda.`
-      );
-    }
-  } catch (err: any) {
-    if (err.message && err.message.includes('sudah digunakan')) {
-      throw err;
-    }
+  const existingSnap = await getDoc(usernameDocRef).catch(() => null);
+  if (existingSnap?.exists()) {
+    throw new Error(
+      `Username "${cleanUsername}" sudah digunakan oleh akun lain. Silakan pilih username yang berbeda.`
+    );
   }
 
-  // 2. Buat akun di Firebase Auth menggunakan pemetaan email sintetis
+  // 2. Buat akun di Firebase Auth menggunakan pemetaan email sintetis internal
   const authEmail = usernameToSyntheticEmail(cleanUsername);
   let cred: UserCredential;
   try {
     cred = await createUserWithEmailAndPassword(auth, authEmail, password);
   } catch (err: any) {
-    if (err.code === 'auth/email-already-in-use') {
+    if (err?.code === 'auth/email-already-in-use') {
       throw new Error(
-        `Username "${cleanUsername}" sudah terdaftar. Silakan pilih username lain atau masuk ke akun Anda.`
+        `Username "${cleanUsername}" sudah terdaftar. Silakan masuk melalui tab Login.`
       );
     }
-    if (err.code === 'auth/weak-password') {
+    if (err?.code === 'auth/weak-password') {
       throw new Error('Kata sandi terlalu lemah. Gunakan minimal 6 karakter.');
     }
-    throw new Error(err.message || 'Gagal mendaftarkan akun baru.');
+    if (err?.code === 'auth/operation-not-allowed') {
+      throw new Error(
+        'Metode pendaftaran Username/Password belum diaktifkan di Firebase Console → Authentication → Sign-in method (Email/Password).'
+      );
+    }
+    if (err?.code === 'auth/unauthorized-domain') {
+      const host =
+        typeof window !== 'undefined' ? window.location.hostname : 'domain ini';
+      throw new Error(
+        `Domain "${host}" belum terdaftar di Firebase Authentication → Settings → Authorized domains.`
+      );
+    }
+    throw new Error(err?.message || 'Gagal mendaftarkan akun baru.');
   }
 
   const user = cred.user;
-  const displayName = extras?.name?.trim() || cleanUsername;
+  const displayName = truncateNonEmpty(
+    extras?.name?.trim() || cleanUsername,
+    120,
+    cleanUsername
+  );
 
   try {
     await updateProfile(user, { displayName });
@@ -963,29 +990,40 @@ export async function signUpWithUsernamePassword(
     // optional
   }
 
-  // 3. Simpan pemetaan username unik di koleksi /usernames
-  try {
-    await setDoc(usernameDocRef, {
-      uid: user.uid,
-      username: cleanUsername,
-      createdAt: serverTimestamp(),
-    });
-  } catch (err) {
+  // 3. Simpan pemetaan username unik di koleksi /usernames/{usernameLower}
+  await setDoc(usernameDocRef, {
+    uid: user.uid,
+    username: cleanUsername,
+    createdAt: serverTimestamp(),
+  }).catch((err) => {
     console.warn('Gagal mencatat pemetaan username:', err);
-  }
+  });
 
-  // 4. Inisialisasi profil pengguna di Firestore /users/{userId}
-  const isSuperAdmin =
-    usernameLower === 'super_admin' || usernameLower === 'admin';
-  const role: UserRole = isSuperAdmin
-    ? 'dinkes'
-    : extras?.role || 'puskesmas';
-  const unitName = isSuperAdmin
-    ? 'Dinas Kesehatan Kabupaten Garut (Super Admin Akses Penuh)'
-    : extras?.unitName ||
-      (role === 'dinkes'
-        ? 'Dinas Kesehatan Kabupaten Garut'
-        : 'Unit Puskesmas / Faskes');
+  // 4. Pendaftaran mandiri dibatasi ke role fasilitas (puskesmas / rumah_sakit)
+  const role: UserRole =
+    extras?.role === 'rumah_sakit' ? 'rumah_sakit' : 'puskesmas';
+  const unitName = truncateNonEmpty(
+    extras?.unitName ||
+      (role === 'rumah_sakit'
+        ? 'Unit Rumah Sakit / Klinik'
+        : 'Unit Puskesmas'),
+    160,
+    'Unit Layanan'
+  );
+
+  // Verifikasi puskesmasId ada di Firestore jika disertakan agar sesuai aturan security
+  let validPuskesmasId = '';
+  const requestedPkmId = extras?.puskesmasId
+    ? sanitizeOptionalId(extras.puskesmasId)
+    : '';
+  if (requestedPkmId) {
+    const pkmSnap = await getDoc(doc(db, 'puskesmas', requestedPkmId)).catch(
+      () => null
+    );
+    if (pkmSnap?.exists()) {
+      validPuskesmasId = requestedPkmId;
+    }
+  }
 
   const userDocRef = doc(db, 'users', user.uid);
   const privateDocRef = doc(db, 'users', user.uid, 'private', 'info');
@@ -995,17 +1033,11 @@ export async function signUpWithUsernamePassword(
     displayName,
     username: cleanUsername,
     role,
-    unitName: truncateNonEmpty(unitName, 160, 'Unit Layanan'),
-    puskesmasId: extras?.puskesmasId
-      ? sanitizeOptionalId(extras.puskesmasId)
-      : isSuperAdmin
-        ? 'pkm-garut-1030644'
-        : '',
+    unitName,
+    puskesmasId: validPuskesmasId,
     kecamatanId: extras?.kecamatanId
       ? sanitizeOptionalId(extras.kecamatanId)
-      : isSuperAdmin
-        ? 'kec-320501'
-        : '',
+      : '',
     kabupatenKotaId: extras?.kabupatenKotaId
       ? sanitizeOptionalId(extras.kabupatenKotaId)
       : 'kab-3205',
@@ -1020,30 +1052,18 @@ export async function signUpWithUsernamePassword(
     username: cleanUsername,
     email: '',
     hasLinkedEmail: false,
-    nip: extras?.nip || '-',
-    phone: extras?.phone || '-',
+    nip: truncateBounded(extras?.nip, 40, '-'),
+    phone: truncateBounded(extras?.phone, 32, '-'),
     updatedAt: serverTimestamp(),
   });
-
-  if (isSuperAdmin || role === 'dinkes') {
-    const adminMarkerRef = doc(db, 'admins', user.uid);
-    try {
-      await setDoc(adminMarkerRef, {
-        uid: user.uid,
-        email: authEmail,
-        username: cleanUsername,
-        grantedAt: serverTimestamp(),
-      });
-    } catch {
-      // ignore
-    }
-  }
 
   return resolveOrBootstrapFirebaseUser(user);
 }
 
 /**
  * Masuk menggunakan username atau email dan kata sandi.
+ * Akun default seed (termasuk Super_Admin) otomatis diprovisikan ke Firebase Auth
+ * pada login pertama apabila kredensial cocok persis dengan daftar seed resmi.
  */
 export async function signInWithUsernamePassword(
   identifier: string,
@@ -1058,39 +1078,137 @@ export async function signInWithUsernamePassword(
   }
 
   const isEmail = cleanId.includes('@');
-  let authEmail = isEmail ? cleanId.toLowerCase() : usernameToSyntheticEmail(cleanId);
+  const cleanLower = cleanId.toLowerCase();
+  const authEmail = isEmail ? cleanLower : usernameToSyntheticEmail(cleanId);
 
   let userCred: UserCredential;
   try {
     userCred = await signInWithEmailAndPassword(auth, authEmail, password);
   } catch (err: any) {
-    if (!isEmail && (err.code === 'auth/user-not-found' || err.code === 'auth/invalid-credential')) {
-      const isKnownSuperAdmin =
-        cleanId.toLowerCase() === 'super_admin' ||
-        cleanId.toLowerCase() === 'admin';
-      if (isKnownSuperAdmin) {
-        try {
-          userCred = await createUserWithEmailAndPassword(auth, authEmail, password);
-          const usernameDocRef = doc(db, 'usernames', cleanId.toLowerCase());
-          await setDoc(usernameDocRef, {
+    const code = String(err?.code || '');
+
+    if (code === 'auth/operation-not-allowed') {
+      throw new Error(
+        'Autentikasi Username/Password (Email/Password) belum diaktifkan di Firebase Console → Authentication → Sign-in method.'
+      );
+    }
+    if (code === 'auth/unauthorized-domain') {
+      const host =
+        typeof window !== 'undefined' ? window.location.hostname : 'domain ini';
+      throw new Error(
+        `Domain "${host}" belum didaftarkan di Firebase Authentication → Settings → Authorized domains.`
+      );
+    }
+    if (code === 'auth/network-request-failed') {
+      throw new Error(
+        'Gagal terhubung ke Firebase Authentication. Periksa koneksi internet Anda.'
+      );
+    }
+    if (code === 'auth/too-many-requests') {
+      throw new Error(
+        'Terlalu banyak percobaan login gagal. Silakan tunggu beberapa saat lalu coba lagi.'
+      );
+    }
+
+    // Jika akun default seed belum pernah dibuat di Firebase Auth, provisikan hanya jika username & password cocok persis
+    const matchedSeed = !isEmail
+      ? INITIAL_ACCOUNTS.find(
+          (acc) =>
+            acc.username?.toLowerCase() === cleanLower &&
+            acc.password === password
+        )
+      : INITIAL_ACCOUNTS.find(
+          (acc) =>
+            acc.email.toLowerCase() === cleanLower &&
+            acc.password === password
+        );
+
+    const canAutoProvisionSeed =
+      matchedSeed &&
+      (code === 'auth/user-not-found' || code === 'auth/invalid-credential');
+
+    if (canAutoProvisionSeed && matchedSeed) {
+      const provisionAuthEmail = matchedSeed.username
+        ? usernameToSyntheticEmail(matchedSeed.username)
+        : matchedSeed.email.toLowerCase();
+      try {
+        userCred = await createUserWithEmailAndPassword(
+          auth,
+          provisionAuthEmail,
+          password
+        );
+        const canonicalUsername = matchedSeed.username || cleanId;
+        await updateProfile(userCred.user, {
+          displayName: matchedSeed.name,
+        }).catch(() => {});
+
+        await setDoc(doc(db, 'usernames', canonicalUsername.toLowerCase()), {
+          uid: userCred.user.uid,
+          username: canonicalUsername,
+          createdAt: serverTimestamp(),
+        }).catch(() => {});
+
+        // Provisikan profil Firestore sesuai data seed (non-admin cek eksistensi puskesmas terlebih dulu)
+        const isSeedSuperAdmin =
+          canonicalUsername.toLowerCase() === 'super_admin';
+        let validPkmId = '';
+        if (matchedSeed.puskesmasId && !isSeedSuperAdmin) {
+          const pkmSnap = await getDoc(
+            doc(db, 'puskesmas', matchedSeed.puskesmasId)
+          ).catch(() => null);
+          if (pkmSnap?.exists()) {
+            validPkmId = matchedSeed.puskesmasId;
+          }
+        }
+
+        if (!isSeedSuperAdmin) {
+          const seedRole: UserRole =
+            matchedSeed.role === 'rumah_sakit' ? 'rumah_sakit' : 'puskesmas';
+          await setDoc(doc(db, 'users', userCred.user.uid), {
             uid: userCred.user.uid,
-            username: cleanId,
+            displayName: truncateNonEmpty(matchedSeed.name, 120, 'Petugas'),
+            username: canonicalUsername,
+            role: seedRole,
+            unitName: truncateNonEmpty(matchedSeed.unitName, 160, 'Unit'),
+            puskesmasId: validPkmId,
+            kecamatanId: sanitizeOptionalId(matchedSeed.kecamatanId),
+            kabupatenKotaId: sanitizeOptionalId(matchedSeed.kabupatenKotaId),
+            email: matchedSeed.email || '',
+            hasLinkedEmail: Boolean(matchedSeed.email),
             createdAt: serverTimestamp(),
-          }).catch(() => {});
-        } catch {
+            updatedAt: serverTimestamp(),
+          });
+          await setDoc(doc(db, 'users', userCred.user.uid, 'private', 'info'), {
+            uid: userCred.user.uid,
+            username: canonicalUsername,
+            email: matchedSeed.email || '',
+            hasLinkedEmail: Boolean(matchedSeed.email),
+            nip: truncateBounded(matchedSeed.nip, 40, '-'),
+            phone: truncateBounded(matchedSeed.phone, 32, '-'),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } catch (createErr: any) {
+        if (createErr?.code === 'auth/email-already-in-use') {
           throw new Error('Username atau kata sandi tidak sesuai.');
         }
-      } else {
-        throw new Error('Username atau kata sandi tidak sesuai.');
+        throw new Error(
+          createErr?.message || 'Username atau kata sandi tidak sesuai.'
+        );
       }
+    } else if (
+      code === 'auth/wrong-password' ||
+      code === 'auth/invalid-credential'
+    ) {
+      throw new Error('Username atau kata sandi tidak sesuai.');
+    } else if (code === 'auth/user-not-found') {
+      throw new Error(
+        'Username belum terdaftar di Firebase Auth. Silakan daftar akun baru terlebih dahulu.'
+      );
     } else {
-      if (err.code === 'auth/wrong-password' || err.code === 'auth/invalid-credential') {
-        throw new Error('Username atau kata sandi tidak sesuai.');
-      }
-      if (err.code === 'auth/user-not-found') {
-        throw new Error('Username belum terdaftar. Silakan daftar akun baru terlebih dahulu.');
-      }
-      throw new Error(err.message || 'Gagal masuk. Periksa username dan kata sandi Anda.');
+      throw new Error(
+        err?.message || 'Gagal masuk. Periksa username dan kata sandi Anda.'
+      );
     }
   }
 
@@ -1098,8 +1216,9 @@ export async function signInWithUsernamePassword(
 }
 
 /**
- * Menambahkan atau memperbarui alamat email ke profil akun pengguna di Cloud Firestore,
- * dan menautkannya ke kredensial Firebase Authentication.
+ * Menambahkan atau memperbarui alamat email ke profil akun pengguna di Cloud Firestore
+ * (koleksi `users/{uid}` dan `users/{uid}/private/info`), serta menjaga agar akun
+ * berbasis username sintetis tetap dapat masuk dengan username mereka.
  */
 export async function linkOrUpdateEmailToAccount(
   realEmail: string
@@ -1107,17 +1226,30 @@ export async function linkOrUpdateEmailToAccount(
   const cleanEmail = realEmail.trim().toLowerCase();
   const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
   if (!emailRegex.test(cleanEmail)) {
-    return { ok: false, error: 'Format alamat email tidak valid (contoh: nama@domain.com).' };
+    return {
+      ok: false,
+      error: 'Format alamat email tidak valid (contoh: nama@domain.com).',
+    };
+  }
+  if (isSyntheticEmail(cleanEmail)) {
+    return {
+      ok: false,
+      error: 'Gunakan alamat email aktif yang sebenarnya (bukan domain internal).',
+    };
   }
 
   const currentUser = auth.currentUser;
   if (!currentUser) {
-    return { ok: false, error: 'Sesi login tidak aktif. Silakan masuk terlebih dahulu.' };
+    return {
+      ok: false,
+      error:
+        'Sesi login Firebase belum aktif. Masuk kembali dengan username/password atau Google terlebih dahulu.',
+    };
   }
 
   const uid = currentUser.uid;
+  const isCurrentSynthetic = isSyntheticEmail(currentUser.email || '');
 
-  // 1. Simpan email ke profil Firestore /users/{uid} dan subkoleksi privat
   try {
     const userDocRef = doc(db, 'users', uid);
     const privateDocRef = doc(db, 'users', uid, 'private', 'info');
@@ -1149,34 +1281,60 @@ export async function linkOrUpdateEmailToAccount(
       },
       { merge: true }
     );
+
+    // Perbarui marker admin bila akun ini adalah admin
+    const adminRef = doc(db, 'admins', uid);
+    const adminSnap = await getDoc(adminRef).catch(() => null);
+    if (adminSnap?.exists()) {
+      await updateDoc(adminRef, { email: cleanEmail }).catch(() => {});
+    }
   } catch (err: any) {
     return {
       ok: false,
-      error: `Gagal memperbarui profil Firestore: ${err.message || String(err)}`,
+      error: `Gagal menyimpan email ke Cloud Firestore: ${err?.message || String(err)}`,
     };
   }
 
-  // 2. Hubungkan email ke Firebase Authentication
   let authUpdated = false;
-  try {
-    await updateEmail(currentUser, cleanEmail);
-    authUpdated = true;
-  } catch (authErr: any) {
-    if (authErr.code === 'auth/requires-recent-login') {
-      console.info(
-        'Kredensial Firebase Auth memerlukan login ulang untuk memperbarui email auth, namun email berhasil tersimpan aman di Firestore.'
-      );
-    } else {
-      console.warn('Penautan email pada Firebase Auth credential:', authErr);
+  if (!isCurrentSynthetic) {
+    try {
+      await updateEmail(currentUser, cleanEmail);
+      authUpdated = true;
+    } catch {
+      // Tetap lanjut karena email berhasil ditautkan di profil Firestore
     }
   }
 
   return {
     ok: true,
     message: authUpdated
-      ? `Alamat email "${cleanEmail}" berhasil ditautkan ke akun Anda dan kredensial Firebase.`
-      : `Alamat email "${cleanEmail}" berhasil ditautkan dan tersimpan di profil database Anda.`,
+      ? `Alamat email "${cleanEmail}" berhasil ditautkan ke profil database dan kredensial Firebase.`
+      : `Alamat email "${cleanEmail}" berhasil ditautkan ke profil akun Anda di Cloud Firestore. Anda tetap dapat login menggunakan username.`,
   };
+}
+
+export async function updateFirebaseAccountPassword(
+  newPassword: string
+): Promise<{ ok: boolean; error?: string }> {
+  if (!auth.currentUser) {
+    return { ok: false, error: 'Sesi Firebase tidak aktif.' };
+  }
+  try {
+    await updatePassword(auth.currentUser, newPassword);
+    return { ok: true };
+  } catch (err: any) {
+    if (err?.code === 'auth/requires-recent-login') {
+      return {
+        ok: false,
+        error:
+          'Demi keamanan, silakan keluar lalu login ulang terlebih dahulu sebelum mengganti kata sandi Firebase Auth.',
+      };
+    }
+    return {
+      ok: false,
+      error: err?.message || 'Gagal memperbarui kata sandi Firebase Auth.',
+    };
+  }
 }
 
 export async function signInWithGoogleAccount(): Promise<ResolvedFirebaseSession> {
@@ -1225,14 +1383,14 @@ export async function seedInitialFirestoreIfNeeded(
   payload: SeedSnapshotPayload,
   forceOverwrite = false
 ): Promise<boolean> {
-  if (!session.isAdmin || !session.firebaseUser.emailVerified) return false;
+  if (!session.isAdmin) return false;
   const currentAuthUser = auth.currentUser;
   if (!currentAuthUser || currentAuthUser.uid !== session.firebaseUser.uid) {
     throw new Error(
       'Sesi autentikasi Firebase belum siap atau tidak cocok. Silakan masuk ulang sebelum sinkronisasi database.'
     );
   }
-  await currentAuthUser.getIdToken();
+  await currentAuthUser.getIdToken(true);
   const rawUid = currentAuthUser.uid;
   const uid = sanitizeId(rawUid);
 
@@ -1779,7 +1937,7 @@ export function subscribeToFirestoreCollections(
   session: ResolvedFirebaseSession,
   callbacks: FirestoreSyncCallbacks
 ): () => void {
-  if (!session.firebaseUser.emailVerified) {
+  if (!auth.currentUser || auth.currentUser.uid !== session.firebaseUser.uid) {
     return () => {};
   }
 
@@ -2114,7 +2272,7 @@ export function subscribeToFirestoreCollections(
 }
 
 function isFirebaseWriteReady(): boolean {
-  return Boolean(auth.currentUser && auth.currentUser.emailVerified);
+  return Boolean(auth.currentUser);
 }
 
 export async function persistPuskesmasToFirestore(
@@ -2567,17 +2725,28 @@ export async function persistUserProfileToFirestore(payload: {
 }): Promise<void> {
   if (!isFirebaseWriteReady() || !auth.currentUser) return;
   const uid = auth.currentUser.uid;
+  const cleanEmail = payload.email.trim().toLowerCase();
+  const validLinked =
+    Boolean(cleanEmail) &&
+    !isSyntheticEmail(cleanEmail) &&
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail);
   try {
     await updateDoc(doc(db, 'users', uid), {
       displayName: truncateNonEmpty(payload.displayName, 120, 'Petugas'),
+      ...(validLinked ? { email: truncateBounded(cleanEmail, 160, ''), hasLinkedEmail: true } : {}),
       updatedAt: serverTimestamp(),
     });
-    await updateDoc(doc(db, 'users', uid, 'private', 'info'), {
-      email: truncateNonEmpty(payload.email, 160),
-      nip: truncateBounded(payload.nip, 40, '-'),
-      phone: truncateBounded(payload.phone, 32, '-'),
-      updatedAt: serverTimestamp(),
-    });
+    await setDoc(
+      doc(db, 'users', uid, 'private', 'info'),
+      {
+        uid: sanitizeId(uid),
+        ...(cleanEmail ? { email: truncateBounded(cleanEmail, 160, ''), hasLinkedEmail: validLinked } : {}),
+        nip: truncateBounded(payload.nip, 40, '-'),
+        phone: truncateBounded(payload.phone, 32, '-'),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `users/${uid}`);
   }

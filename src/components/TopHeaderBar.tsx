@@ -2,6 +2,8 @@ import { useRef, useState } from 'react';
 import {
   Building2,
   Camera,
+  Cloud,
+  CloudOff,
   Hospital,
   LogOut,
   Menu,
@@ -34,6 +36,8 @@ interface TopHeaderBarProps {
   dinkesSettings?: DinkesPageSettings;
   puskesmasSettings?: PuskesmasPageSettings;
   rsSettings?: RsPageSettings;
+  firebaseConnected?: boolean;
+  cloudSynced?: boolean;
   onUploadLogo: (dataUrl: string) => void;
   onOpenMobileMenu: () => void;
   onLogout: () => void;
@@ -49,6 +53,8 @@ export function TopHeaderBar({
   dinkesSettings = DEFAULT_DINKES_PAGE_SETTINGS,
   puskesmasSettings = DEFAULT_PUSKESMAS_PAGE_SETTINGS,
   rsSettings = DEFAULT_RS_PAGE_SETTINGS,
+  firebaseConnected = false,
+  cloudSynced = false,
   onUploadLogo,
   onOpenMobileMenu,
   onLogout,
@@ -197,8 +203,28 @@ export function TopHeaderBar({
         </div>
       </div>
 
-      {/* Right Zone: Informasi Akun Login & Tombol Keluar */}
+      {/* Right Zone: Status Cloud, Informasi Akun Login & Tombol Keluar */}
       <div className="flex items-center gap-3 sm:gap-4 shrink-0">
+        <span
+          title={
+            firebaseConnected
+              ? 'Terhubung ke Firebase Auth & Cloud Firestore'
+              : 'Mode offline / lokal'
+          }
+          className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border ${
+            firebaseConnected
+              ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-700'
+              : 'bg-amber-500/15 border-amber-400/40 text-amber-800'
+          }`}
+        >
+          {firebaseConnected ? (
+            <Cloud className="w-3.5 h-3.5" />
+          ) : (
+            <CloudOff className="w-3.5 h-3.5" />
+          )}
+          <span>{firebaseConnected ? (cloudSynced ? 'Cloud Sync' : 'Cloud Aktif') : 'Lokal'}</span>
+        </span>
+
         <div className="hidden sm:block text-right min-w-0 max-w-[260px] lg:max-w-[320px]">
           <div
             style={{

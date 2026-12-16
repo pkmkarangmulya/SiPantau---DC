@@ -69,8 +69,16 @@ export default function App() {
     portalLogos,
     systemSettings,
     firebaseConnected,
+    hasLinkedEmail,
+    cloudSynced,
+    authReady,
+    syncError,
+    clearSyncError,
+    retryCloudSync,
     login,
+    signUp,
     loginWithGoogle,
+    linkUserEmail,
     switchAdminPortal,
     logout,
     updateAccountProfile,
@@ -144,6 +152,11 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const host =
+      typeof window !== 'undefined' ? window.location.hostname : '';
+    const isLocalServer = host === 'localhost' || host === '127.0.0.1';
+    if (!isLocalServer) return;
+
     const syncPayload = accounts.map((a) => ({
       id: a.id,
       name: a.name,
@@ -502,6 +515,22 @@ export default function App() {
 
   const activeUnitAddress = activePuskesmas?.address;
 
+  if (!authReady) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 text-kemenkes-950 p-6">
+        <div className="glass-panel rounded-2xl px-6 py-5 text-center space-y-2 max-w-sm w-full">
+          <div className="w-8 h-8 rounded-full border-2 border-kemenkes-600 border-t-transparent animate-spin mx-auto" />
+          <div className="font-display text-sm font-bold text-kemenkes-950">
+            Menyiapkan Sesi Autentikasi & Cloud...
+          </div>
+          <p className="text-xs text-slate-500">
+            Memeriksa status login Firebase dan koneksi database.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   if (!currentUser) {
     return (
       <PublicPortalView
@@ -522,8 +551,15 @@ export default function App() {
         onUpdateMediaImage={(id, url) => {
           updateMediaItemImage(id, url);
         }}
-        onLogin={(identifier, pass, portalChoice, pkmChoice) => {
-          const res = login(identifier, pass, portalChoice, pkmChoice);
+        onLogin={async (identifier, pass, portalChoice, pkmChoice) => {
+          const res = await login(identifier, pass, portalChoice, pkmChoice);
+          if (res.ok) {
+            setActiveTab('dashboard');
+          }
+          return res;
+        }}
+        onSignUp={async (username, pass, extras) => {
+          const res = await signUp(username, pass, extras);
           if (res.ok) {
             setActiveTab('dashboard');
           }
@@ -1111,6 +1147,8 @@ export default function App() {
           dinkesSettings={dinkesPageCfg}
           puskesmasSettings={puskesmasPageCfg}
           rsSettings={rsPageCfg}
+          firebaseConnected={firebaseConnected}
+          cloudSynced={cloudSynced}
           onUploadLogo={(dataUrl) => {
             updatePortalLogo(logoScopeKey, dataUrl);
             showToast('Logo instansi berhasil diunggah.');
@@ -1124,10 +1162,37 @@ export default function App() {
         />
 
         <main className="flex-1 p-6 lg:p-8 max-w-[1440px] w-full mx-auto">
+          {syncError && (
+            <div
+              role="alert"
+              className="mb-5 px-4 py-3 rounded-xl bg-red-50 border border-red-200 text-red-900 text-xs flex flex-wrap items-center justify-between gap-3"
+            >
+              <span className="font-medium">{syncError}</span>
+              <div className="flex items-center gap-2 shrink-0">
+                {currentUser.role === 'dinkes' && firebaseConnected && (
+                  <button
+                    type="button"
+                    onClick={() => void retryCloudSync()}
+                    className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white font-semibold transition-colors"
+                  >
+                    Coba Sinkronkan Ulang
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={clearSyncError}
+                  className="px-2.5 py-1.5 rounded-lg border border-red-300 text-red-800 hover:bg-red-100 font-semibold transition-colors"
+                >
+                  Tutup
+                </button>
+              </div>
+            </div>
+          )}
+
           {!firebaseConnected && (
             <div className="mb-5 px-4 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-950 text-xs flex flex-wrap items-center justify-between gap-3">
               <span className="font-medium">
-                Mode lokal aktif — hubungkan akun Google agar perubahan tersimpan permanen ke Cloud Firestore.
+                Mode lokal aktif — masuk dengan akun Firebase atau hubungkan Google agar perubahan tersimpan permanen ke Cloud Firestore.
               </span>
               <button
                 type="button"
@@ -1446,10 +1511,19 @@ export default function App() {
                   }
                   return res;
                 }}
-                onChangePassword={(payload) => {
-                  const res = changeAccountPassword(payload);
+                onChangePassword={async (payload) => {
+                  const res = await changeAccountPassword(payload);
                   if (res.ok) {
                     showToast('Kata sandi berhasil diperbarui.');
+                  }
+                  return res;
+                }}
+                firebaseConnected={firebaseConnected}
+                hasLinkedEmail={hasLinkedEmail}
+                onLinkEmail={async (email) => {
+                  const res = await linkUserEmail(email);
+                  if (res.ok) {
+                    showToast(res.message || 'Email berhasil ditautkan ke akun Anda.');
                   }
                   return res;
                 }}
@@ -1489,18 +1563,28 @@ export default function App() {
                 currentUser={currentUser}
                 rawAccount={rawAccount}
                 dinkesSettings={dinkesPageCfg}
+                firebaseConnected={firebaseConnected}
+                cloudSynced={cloudSynced}
+                hasLinkedEmail={hasLinkedEmail}
                 onUpdateDinkesSettings={updateDinkesPageSettings}
-                onUpdateAccountProfile={(payload: any) => {
+                onUpdateAccountProfile={(payload) => {
                   const res = updateAccountProfile(payload);
                   if (res.ok) {
                     showToast('Profil akun administrator berhasil diperbarui.');
                   }
                   return res;
                 }}
-                onChangePassword={(payload: any) => {
-                  const res = changeAccountPassword(payload);
+                onChangePassword={async (payload) => {
+                  const res = await changeAccountPassword(payload);
                   if (res.ok) {
                     showToast('Kata sandi berhasil diperbarui.');
+                  }
+                  return res;
+                }}
+                onLinkEmail={async (email) => {
+                  const res = await linkUserEmail(email);
+                  if (res.ok) {
+                    showToast(res.message || 'Email berhasil ditautkan ke akun Anda.');
                   }
                   return res;
                 }}
@@ -1513,18 +1597,28 @@ export default function App() {
                   currentUser={currentUser}
                   rawAccount={rawAccount}
                   dinkesSettings={dinkesPageCfg}
+                  firebaseConnected={firebaseConnected}
+                  cloudSynced={cloudSynced}
+                  hasLinkedEmail={hasLinkedEmail}
                   onUpdateDinkesSettings={updateDinkesPageSettings}
-                  onUpdateAccountProfile={(payload: any) => {
+                  onUpdateAccountProfile={(payload) => {
                     const res = updateAccountProfile(payload);
                     if (res.ok) {
                       showToast('Profil akun administrator berhasil diperbarui.');
                     }
                     return res;
                   }}
-                  onChangePassword={(payload: any) => {
-                    const res = changeAccountPassword(payload);
+                  onChangePassword={async (payload) => {
+                    const res = await changeAccountPassword(payload);
                     if (res.ok) {
                       showToast('Kata sandi berhasil diperbarui.');
+                    }
+                    return res;
+                  }}
+                  onLinkEmail={async (email) => {
+                    const res = await linkUserEmail(email);
+                    if (res.ok) {
+                      showToast(res.message || 'Email berhasil ditautkan ke akun Anda.');
                     }
                     return res;
                   }}

@@ -522,6 +522,7 @@ service cloud.firestore {
         && isSignedIn()
         && isValidUsernameReservation(incoming())
         && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
         && (existing().uid == request.auth.uid || isAdmin());
       allow delete: if isValidId(usernameLower)
         && isSignedIn()
@@ -542,6 +543,7 @@ service cloud.firestore {
           isAdmin()
           || (
             isOwner(userId)
+            && incoming().role in ['puskesmas', 'rumah_sakit']
             && (!('puskesmasId' in incoming())
                 || incoming().puskesmasId == ''
                 || exists(/databases/$(database)/documents/puskesmas/$(incoming().puskesmasId)))
@@ -604,7 +606,7 @@ service cloud.firestore {
         && isValidAdminMarker(incoming())
         && incoming().uid == existing().uid
         && incoming().grantedAt == existing().grantedAt
-        && incoming().diff(existing()).affectedKeys().hasOnly(['email']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'username']);
       allow delete: if isValidId(userId) && isAdmin();
     }
 
@@ -1039,7 +1041,9 @@ service cloud.firestore {
         && isVerifiedUser()
         && (isAdmin()
             || resource == null
-            || (existing().email is string && existing().email.lower() == request.auth.token.email.lower()));
+            || (existing().email is string
+                && request.auth.token.email is string
+                && existing().email.lower() == request.auth.token.email.lower()));
       allow list: if isAdmin();
       allow create: if isValidId(inviteId)
         && isAdmin()

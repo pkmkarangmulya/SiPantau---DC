@@ -58,7 +58,19 @@ interface PublicPortalViewProps {
     password: string,
     portalChoice?: UserRole,
     puskesmasIdChoice?: string
-  ) => { ok: boolean; error?: string };
+  ) => Promise<{ ok: boolean; error?: string }> | { ok: boolean; error?: string };
+  onSignUp?: (
+    username: string,
+    password: string,
+    extras?: {
+      name?: string;
+      role?: UserRole;
+      unitName?: string;
+      puskesmasId?: string;
+      kecamatanId?: string;
+      kabupatenKotaId?: string;
+    }
+  ) => Promise<{ ok: boolean; error?: string }>;
   onLoginWithGoogle?: (
     portalChoice?: UserRole,
     puskesmasIdChoice?: string
@@ -88,6 +100,7 @@ export function PublicPortalView({
   onAddMedia,
   onUpdateMediaImage,
   onLogin,
+  onSignUp,
   onLoginWithGoogle,
 }: PublicPortalViewProps) {
   const radialNodes: RadialMenuNode[] = [
@@ -690,6 +703,7 @@ export function PublicPortalView({
         onClearResetToken={onClearResetToken}
         onResetPasswordById={onResetPasswordById}
         onLogin={onLogin}
+        onSignUp={onSignUp}
         onLoginWithGoogle={onLoginWithGoogle}
       />
     </div>

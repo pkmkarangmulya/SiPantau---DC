@@ -113,15 +113,18 @@
         },
         "email": {
           "type": "string",
-          "format": "email",
           "maxLength": 160
+        },
+        "username": {
+          "type": "string",
+          "maxLength": 80
         },
         "grantedAt": {
           "type": "string",
           "format": "date-time"
         }
       },
-      "required": ["uid", "email", "grantedAt"]
+      "required": ["uid", "grantedAt"]
     },
     "PuskesmasUnit": {
       "title": "PuskesmasUnit",

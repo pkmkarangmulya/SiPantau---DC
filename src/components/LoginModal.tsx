@@ -11,6 +11,7 @@ import {
   Mail,
   ShieldCheck,
   Stethoscope,
+  UserPlus,
   X,
 } from 'lucide-react';
 import {
@@ -20,6 +21,15 @@ import {
   UserRole,
 } from '../types/dbd';
 import { DEFAULT_LOGIN_FORM_SETTINGS } from '../utils/themeRegistry';
+
+export interface SignUpFormPayload {
+  name?: string;
+  role?: UserRole;
+  unitName?: string;
+  puskesmasId?: string;
+  kecamatanId?: string;
+  kabupatenKotaId?: string;
+}
 
 interface LoginModalProps {
   open: boolean;
@@ -38,14 +48,19 @@ interface LoginModalProps {
     password: string,
     portalChoice?: UserRole,
     puskesmasIdChoice?: string
-  ) => { ok: boolean; error?: string };
+  ) => Promise<{ ok: boolean; error?: string }> | { ok: boolean; error?: string };
+  onSignUp?: (
+    username: string,
+    password: string,
+    extras?: SignUpFormPayload
+  ) => Promise<{ ok: boolean; error?: string }>;
   onLoginWithGoogle?: (
     portalChoice?: UserRole,
     puskesmasIdChoice?: string
   ) => Promise<{ ok: boolean; error?: string }>;
 }
 
-type ModalMode = 'login' | 'forgot' | 'reset';
+type ModalMode = 'login' | 'register' | 'forgot' | 'reset';
 
 export function LoginModal({
   open,
@@ -56,6 +71,7 @@ export function LoginModal({
   onClearResetToken,
   onResetPasswordById,
   onLogin,
+  onSignUp,
   onLoginWithGoogle,
 }: LoginModalProps) {
   const pkmOnlyList = puskesmasList.filter((p) => p.facilityType !== 'rs_klinik');
@@ -73,8 +89,23 @@ export function LoginModal({
       ''
   );
   const [showPassword, setShowPassword] = useState(false);
+  const [loginLoading, setLoginLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Register state (Username + Password only, no email upfront)
+  const [regUsername, setRegUsername] = useState('');
+  const [regName, setRegName] = useState('');
+  const [regPassword, setRegPassword] = useState('');
+  const [regConfirmPassword, setRegConfirmPassword] = useState('');
+  const [regRole, setRegRole] = useState<'puskesmas' | 'rumah_sakit'>('puskesmas');
+  const [regUnitId, setRegUnitId] = useState(
+    pkmOnlyList.find((p) => p.id === 'pkm-garut-1030644')?.id ||
+      pkmOnlyList[0]?.id ||
+      ''
+  );
+  const [showRegPassword, setShowRegPassword] = useState(false);
+  const [regLoading, setRegLoading] = useState(false);
 
   // Forgot password state
   const [resetEmailInput, setResetEmailInput] = useState('');
@@ -157,14 +188,62 @@ export function LoginModal({
     onClose();
   };
 
-  const handleSubmitLogin = (e: React.FormEvent) => {
+  const handleSubmitLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    const res = onLogin(identifier, password, portalChoice, puskesmasIdChoice);
-    if (res.ok) {
-      handleCloseModal();
-    } else {
-      setError(res.error ?? 'Username/Email atau kata sandi tidak sesuai.');
+    setLoginLoading(true);
+    try {
+      const res = await onLogin(
+        identifier,
+        password,
+        portalChoice,
+        puskesmasIdChoice
+      );
+      if (res.ok) {
+        handleCloseModal();
+      } else {
+        setError(res.error ?? 'Username/Email atau kata sandi tidak sesuai.');
+      }
+    } finally {
+      setLoginLoading(false);
+    }
+  };
+
+  const handleSubmitRegister = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onSignUp) return;
+    setError(null);
+    if (regPassword !== regConfirmPassword) {
+      setError('Konfirmasi kata sandi tidak cocok.');
+      return;
+    }
+
+    const selectedUnit = puskesmasList.find((p) => p.id === regUnitId);
+    setRegLoading(true);
+    try {
+      const res = await onSignUp(regUsername, regPassword, {
+        name: regName.trim() || regUsername.trim(),
+        role: regRole,
+        unitName:
+          selectedUnit?.name ||
+          (regRole === 'rumah_sakit'
+            ? 'Unit Rumah Sakit / Klinik'
+            : 'Unit Puskesmas'),
+        puskesmasId: selectedUnit?.id || '',
+        kecamatanId: selectedUnit?.kecamatanId || '',
+        kabupatenKotaId: selectedUnit?.kabupatenKotaId || 'kab-3205',
+      });
+      if (res.ok) {
+        setRegUsername('');
+        setRegName('');
+        setRegPassword('');
+        setRegConfirmPassword('');
+        handleCloseModal();
+      } else {
+        setError(res.error ?? 'Gagal mendaftarkan akun baru.');
+      }
+    } finally {
+      setRegLoading(false);
     }
   };
 
@@ -320,11 +399,15 @@ export function LoginModal({
               >
                 {mode === 'login'
                   ? loginSettings.modalTitle
-                  : loginSettings.forgotPasswordTitle}
+                  : mode === 'register'
+                    ? 'Daftar Akun Petugas Baru'
+                    : loginSettings.forgotPasswordTitle}
               </h2>
               {loginSettings.modalSubtitle?.trim() && (
                 <p className="text-xs text-kemenkes-100 mt-0.5 truncate">
-                  {loginSettings.modalSubtitle}
+                  {mode === 'register'
+                    ? 'Cukup gunakan Username & Kata Sandi (email dapat ditautkan setelah masuk)'
+                    : loginSettings.modalSubtitle}
                 </p>
               )}
             </div>
@@ -338,6 +421,43 @@ export function LoginModal({
             <X className="w-5 h-5" />
           </button>
         </div>
+
+        {(mode === 'login' || mode === 'register') && onSignUp && (
+          <div className="px-6 pt-4">
+            <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-xl border border-slate-200">
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('login');
+                  setError(null);
+                }}
+                className={`py-2 px-3 text-xs font-semibold rounded-lg transition-colors flex items-center justify-center gap-1.5 ${
+                  mode === 'login'
+                    ? 'bg-white text-kemenkes-900 shadow-xs'
+                    : 'text-slate-600 hover:text-kemenkes-900'
+                }`}
+              >
+                <Lock className="w-3.5 h-3.5" />
+                <span>Masuk Akun</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('register');
+                  setError(null);
+                }}
+                className={`py-2 px-3 text-xs font-semibold rounded-lg transition-colors flex items-center justify-center gap-1.5 ${
+                  mode === 'register'
+                    ? 'bg-white text-kemenkes-900 shadow-xs'
+                    : 'text-slate-600 hover:text-kemenkes-900'
+                }`}
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                <span>Daftar Baru</span>
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* MODE 1: LOGIN FORM */}
         {mode === 'login' && (
@@ -500,10 +620,13 @@ export function LoginModal({
 
             <button
               type="submit"
-              className="w-full py-2.5 px-4 bg-kemenkes-700 hover:bg-kemenkes-800 text-white text-sm font-semibold rounded-xl transition-colors flex items-center justify-center gap-2 shadow-sm"
+              disabled={loginLoading || googleLoading}
+              className="w-full py-2.5 px-4 bg-kemenkes-700 hover:bg-kemenkes-800 text-white text-sm font-semibold rounded-xl transition-colors flex items-center justify-center gap-2 shadow-sm disabled:opacity-60"
             >
               <Lock className="w-4 h-4" />
-              <span>{loginSettings.submitButtonLabel}</span>
+              <span>
+                {loginLoading ? 'Memverifikasi Akun...' : loginSettings.submitButtonLabel}
+              </span>
             </button>
 
             {onLoginWithGoogle && (
@@ -511,7 +634,7 @@ export function LoginModal({
                 <button
                   type="button"
                   onClick={() => void handleGoogleLogin()}
-                  disabled={googleLoading}
+                  disabled={googleLoading || loginLoading}
                   className="w-full py-2.5 px-4 bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-sm font-semibold rounded-xl transition-colors flex items-center justify-center gap-2.5 shadow-xs disabled:opacity-60"
                 >
                   <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
@@ -538,6 +661,179 @@ export function LoginModal({
                 </button>
               </div>
             )}
+          </form>
+        )}
+
+        {/* MODE 1B: REGISTER FORM (USERNAME + PASSWORD ONLY, NO EMAIL REQUIRED) */}
+        {mode === 'register' && onSignUp && (
+          <form onSubmit={handleSubmitRegister} className="p-6 space-y-3.5 max-h-[75vh] overflow-y-auto">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label
+                  htmlFor="reg-username"
+                  className="block text-xs font-semibold text-slate-800 mb-1"
+                >
+                  Username <span className="text-red-600">*</span>
+                </label>
+                <input
+                  id="reg-username"
+                  type="text"
+                  required
+                  minLength={3}
+                  maxLength={64}
+                  value={regUsername}
+                  onChange={(e) => setRegUsername(e.target.value)}
+                  placeholder="cth: pkm_tarogong01"
+                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-kemenkes-600"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="reg-name"
+                  className="block text-xs font-semibold text-slate-800 mb-1"
+                >
+                  Nama Petugas <span className="text-red-600">*</span>
+                </label>
+                <input
+                  id="reg-name"
+                  type="text"
+                  required
+                  value={regName}
+                  onChange={(e) => setRegName(e.target.value)}
+                  placeholder="Nama lengkap petugas"
+                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-kemenkes-600"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-lg border border-slate-200">
+              <button
+                type="button"
+                onClick={() => {
+                  setRegRole('puskesmas');
+                  setRegUnitId(pkmOnlyList[0]?.id || '');
+                }}
+                className={`py-1.5 px-2 text-xs font-semibold rounded-md transition-colors flex items-center justify-center gap-1 ${
+                  regRole === 'puskesmas'
+                    ? 'bg-kemenkes-700 text-white'
+                    : 'text-slate-700 hover:bg-white'
+                }`}
+              >
+                <Stethoscope className="w-3.5 h-3.5" />
+                <span>Puskesmas</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setRegRole('rumah_sakit');
+                  setRegUnitId(rsOnlyList[0]?.id || '');
+                }}
+                className={`py-1.5 px-2 text-xs font-semibold rounded-md transition-colors flex items-center justify-center gap-1 ${
+                  regRole === 'rumah_sakit'
+                    ? 'bg-kemenkes-700 text-white'
+                    : 'text-slate-700 hover:bg-white'
+                }`}
+              >
+                <Hospital className="w-3.5 h-3.5" />
+                <span>Rumah Sakit</span>
+              </button>
+            </div>
+
+            <div>
+              <label
+                htmlFor="reg-unit"
+                className="block text-xs font-semibold text-slate-800 mb-1"
+              >
+                Unit Faskes
+              </label>
+              <select
+                id="reg-unit"
+                value={regUnitId}
+                onChange={(e) => setRegUnitId(e.target.value)}
+                className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-kemenkes-600"
+              >
+                {(regRole === 'rumah_sakit' ? rsOnlyList : pkmOnlyList).map((p) => (
+                  <option key={p.id} value={p.id}>
+                    [{p.kodeKemenkes || p.code}] {p.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label
+                  htmlFor="reg-pass"
+                  className="block text-xs font-semibold text-slate-800 mb-1"
+                >
+                  Kata Sandi <span className="text-red-600">*</span>
+                </label>
+                <div className="relative">
+                  <input
+                    id="reg-pass"
+                    type={showRegPassword ? 'text' : 'password'}
+                    required
+                    minLength={6}
+                    value={regPassword}
+                    onChange={(e) => setRegPassword(e.target.value)}
+                    placeholder="Min. 6 karakter"
+                    className="w-full px-3 py-2 pr-9 text-sm bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-kemenkes-600"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowRegPassword((prev) => !prev)}
+                    aria-label="Lihat atau sembunyikan kata sandi"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-kemenkes-800"
+                  >
+                    {showRegPassword ? (
+                      <EyeOff className="w-4 h-4" />
+                    ) : (
+                      <Eye className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
+              </div>
+              <div>
+                <label
+                  htmlFor="reg-confirm-pass"
+                  className="block text-xs font-semibold text-slate-800 mb-1"
+                >
+                  Konfirmasi Sandi <span className="text-red-600">*</span>
+                </label>
+                <input
+                  id="reg-confirm-pass"
+                  type={showRegPassword ? 'text' : 'password'}
+                  required
+                  minLength={6}
+                  value={regConfirmPassword}
+                  onChange={(e) => setRegConfirmPassword(e.target.value)}
+                  placeholder="Ulangi sandi"
+                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-kemenkes-600"
+                />
+              </div>
+            </div>
+
+            <div className="px-3 py-2 rounded-xl bg-kemenkes-50 border border-kemenkes-200 text-[11px] text-kemenkes-900">
+              Email tidak wajib saat pendaftaran. Anda dapat menambahkan atau menautkan email kapan saja setelah masuk di menu Profil Akun.
+            </div>
+
+            {error && (
+              <div
+                role="alert"
+                className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-medium"
+              >
+                {error}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={regLoading}
+              className="w-full py-2.5 px-4 bg-kemenkes-700 hover:bg-kemenkes-800 text-white text-sm font-semibold rounded-xl transition-colors flex items-center justify-center gap-2 shadow-sm disabled:opacity-60"
+            >
+              <UserPlus className="w-4 h-4" />
+              <span>{regLoading ? 'Mendaftarkan Akun...' : 'Daftar & Masuk'}</span>
+            </button>
           </form>
         )}
 

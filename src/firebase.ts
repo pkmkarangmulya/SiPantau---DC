@@ -21,11 +21,23 @@ import {
 
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'rizkinurul71@gmail.com';
 
+const REQUIRED_VITE_FIREBASE_KEYS = [
+  'VITE_FIREBASE_API_KEY',
+  'VITE_FIREBASE_AUTH_DOMAIN',
+  'VITE_FIREBASE_PROJECT_ID',
+  'VITE_FIREBASE_APP_ID',
+  'VITE_FIREBASE_DATABASE_ID',
+] as const;
+
 const envVal = (key: string): string | undefined => {
   const raw = (import.meta.env?.[key] as string | undefined) ?? '';
   const trimmed = raw.trim();
   return trimmed.length > 0 ? trimmed : undefined;
 };
+
+const missingEnvVars = REQUIRED_VITE_FIREBASE_KEYS.filter(
+  (key) => !envVal(key)
+);
 
 export const resolvedFirebaseConfig = {
   projectId: envVal('VITE_FIREBASE_PROJECT_ID') || firebaseConfig.projectId,
@@ -44,6 +56,36 @@ export const resolvedFirebaseConfig = {
   oAuthClientId:
     envVal('VITE_FIREBASE_OAUTH_CLIENT_ID') || firebaseConfig.oAuthClientId,
 };
+
+export const firebaseConfigDiagnostics = {
+  source:
+    missingEnvVars.length === 0
+      ? ('env' as const)
+      : ('firebase-applet-config.json (fallback)' as const),
+  usingFallbackJson: missingEnvVars.length > 0,
+  missingEnvVars: [...missingEnvVars],
+  isValid: Boolean(
+    resolvedFirebaseConfig.apiKey &&
+      resolvedFirebaseConfig.authDomain &&
+      resolvedFirebaseConfig.projectId &&
+      resolvedFirebaseConfig.appId &&
+      resolvedFirebaseConfig.firestoreDatabaseId
+  ),
+  projectId: resolvedFirebaseConfig.projectId,
+  firestoreDatabaseId: resolvedFirebaseConfig.firestoreDatabaseId,
+  authDomain: resolvedFirebaseConfig.authDomain,
+};
+
+if (!firebaseConfigDiagnostics.isValid) {
+  console.error(
+    '[Firebase Config Error] Konfigurasi Firebase belum lengkap. Pastikan variabel environment VITE_FIREBASE_* atau firebase-applet-config.json terisi:',
+    firebaseConfigDiagnostics
+  );
+} else if (missingEnvVars.length > 0 && import.meta.env.PROD) {
+  console.warn(
+    `[Firebase Config Notice] Variabel environment Netlify (${missingEnvVars.join(', ')}) belum terisi di build publik; menggunakan fallback firebase-applet-config.json (projectId: ${resolvedFirebaseConfig.projectId}).`
+  );
+}
 
 export const app = initializeApp(resolvedFirebaseConfig);
 export const db = getFirestore(app, resolvedFirebaseConfig.firestoreDatabaseId);
@@ -77,6 +119,42 @@ export interface FirestoreErrorInfo {
       photoUrl: string | null;
     }>;
   };
+}
+
+export function getReadableFirestoreErrorMessage(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  let extracted = raw;
+  let pathHint = '';
+  try {
+    const parsed = JSON.parse(raw) as Partial<FirestoreErrorInfo>;
+    if (parsed && typeof parsed.error === 'string') {
+      extracted = parsed.error;
+      if (parsed.path) pathHint = ` (${parsed.path})`;
+    }
+  } catch {
+    // Plain message
+  }
+
+  const lower = extracted.toLowerCase();
+  if (
+    lower.includes('permission-denied') ||
+    lower.includes('missing or insufficient permissions')
+  ) {
+    return `Izin Firestore ditolak${pathHint}. Pastikan akun admin sudah login ke Firebase Auth, domain publik terdaftar di Authorized domains, dan firestore.rules terbaru telah di-Publish.`;
+  }
+  if (lower.includes('unauthenticated')) {
+    return 'Sesi Firebase Auth belum aktif atau kedaluwarsa. Silakan login ulang.';
+  }
+  if (lower.includes('unavailable') || lower.includes('client is offline')) {
+    return 'Koneksi ke Cloud Firestore sedang terputus atau jaringan tidak stabil.';
+  }
+  if (lower.includes('quota exceeded') || lower.includes('resource-exhausted')) {
+    return 'Kuota harian Firestore tercapai. Silakan coba lagi setelah kuota direset.';
+  }
+  if (lower.includes('failed-precondition')) {
+    return `Operasi Firestore memerlukan indeks atau kondisi dokumen yang sesuai${pathHint}.`;
+  }
+  return extracted || 'Terjadi kendala sinkronisasi Cloud Firestore.';
 }
 
 export function handleFirestoreError(

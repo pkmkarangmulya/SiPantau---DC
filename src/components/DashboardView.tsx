@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowRight,
   CheckCircle2,
+  Eye,
   FileSpreadsheet,
   Home,
   Plus,
@@ -46,8 +47,9 @@ interface DashboardViewProps {
   rsSettings?: RsPageSettings;
   onNavigate: (tab: ActiveTab) => void;
   onOpenNewCase: () => void;
-  onQuickExport: () => void;
-  onQuickExportPdf: () => void;
+  onQuickExport: (cases: DbdCase[], periodLabel: string) => void;
+  onQuickExportPdf: (cases: DbdCase[], periodLabel: string) => void;
+  onPreviewReport?: (cases: DbdCase[], periodLabel: string) => void;
   onSelectCase: (dbdCase: DbdCase) => void;
   onBackToDinkes?: () => void;
 }
@@ -67,6 +69,7 @@ export function DashboardView({
   onOpenNewCase,
   onQuickExport,
   onQuickExportPdf,
+  onPreviewReport,
   onSelectCase,
   onBackToDinkes,
 }: DashboardViewProps) {
@@ -271,9 +274,36 @@ export function DashboardView({
               ))}
             </select>
 
+            {onPreviewReport && (
+              <button
+                type="button"
+                onClick={() => {
+                  const mLabel =
+                    BULAN_OPTIONS.find((b) => b.value === selectedMonth)?.label ||
+                    'Semua Bulan';
+                  onPreviewReport(
+                    filteredCases,
+                    selectedMonth === 0 ? 'Tahun 2026' : `${mLabel} 2026`
+                  );
+                }}
+                className="px-4 py-2 text-sm font-semibold bg-white/18 hover:bg-white/28 border border-white/35 text-white rounded-xl transition-colors flex items-center gap-2 whitespace-nowrap shrink-0"
+              >
+                <Eye className="w-4 h-4 text-kemenkes-200" />
+                <span>Pratinjau</span>
+              </button>
+            )}
+
             <button
               type="button"
-              onClick={onQuickExport}
+              onClick={() => {
+                const mLabel =
+                  BULAN_OPTIONS.find((b) => b.value === selectedMonth)?.label ||
+                  'Semua Bulan';
+                onQuickExport(
+                  filteredCases,
+                  selectedMonth === 0 ? 'Tahun 2026' : `${mLabel} 2026`
+                );
+              }}
               className="px-4 py-2 text-sm font-semibold bg-white/18 hover:bg-white/28 border border-white/35 text-white rounded-xl transition-colors flex items-center gap-2 whitespace-nowrap shrink-0"
             >
               <FileSpreadsheet className="w-4 h-4 text-kemenkes-200" />
@@ -282,7 +312,15 @@ export function DashboardView({
 
             <button
               type="button"
-              onClick={onQuickExportPdf}
+              onClick={() => {
+                const mLabel =
+                  BULAN_OPTIONS.find((b) => b.value === selectedMonth)?.label ||
+                  'Semua Bulan';
+                onQuickExportPdf(
+                  filteredCases,
+                  selectedMonth === 0 ? 'Tahun 2026' : `${mLabel} 2026`
+                );
+              }}
               className="px-4 py-2 text-sm font-semibold bg-white/18 hover:bg-white/28 border border-white/35 text-white rounded-xl transition-colors flex items-center gap-2 whitespace-nowrap shrink-0"
             >
               <Printer className="w-4 h-4 text-kemenkes-200" />

@@ -10,6 +10,8 @@ import {
 } from '../types/dbd';
 import { formatDateId, formatNumberId, getAgeGroup } from './epidemiology';
 
+export type PdfPageOrientation = 'portrait' | 'landscape';
+
 export interface PdfTitimangsa {
   lokasiDefault?: string; // Default: 'Garut'
   tanggalCetak?: Date;
@@ -27,6 +29,7 @@ export interface PdfReportOptions {
   periodLabel: string;
   scopeLabel: string;
   unitAddress?: string;
+  orientation?: PdfPageOrientation;
   includeRecapKabupaten?: boolean;
   includeRecapKecamatan?: boolean;
   includeRecapPuskesmas?: boolean;
@@ -76,33 +79,54 @@ function drawReportHeader(
 ): number {
   const pageWidth = doc.internal.pageSize.getWidth();
   const margin = 14;
+  const maxWidth = pageWidth - margin * 2;
 
   // Kemenkes Green Top Banner Strip
   doc.setFillColor(0, 102, 71); // #006647
-  doc.rect(margin, 10, pageWidth - margin * 2, 2.2, 'F');
+  doc.rect(margin, 10, maxWidth, 2.2, 'F');
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(13);
+  doc.setFontSize(12.5);
   doc.setTextColor(6, 51, 38);
-  doc.text(options.title.toUpperCase(), margin, 19);
+  const titleText = (options.title || 'Laporan Program DBD').trim().toUpperCase();
+  const titleLines = doc.splitTextToSize(titleText, maxWidth) as string[];
+  let cursorY = 18.5;
+  titleLines.forEach((line, idx) => {
+    doc.text(line, margin, cursorY + idx * 5.2);
+  });
+  cursorY += titleLines.length * 5.2;
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
   doc.setTextColor(71, 85, 105);
   const sub =
     options.subtitle ||
-    'Sistem Informasi Monitoring & Evaluasi Program Demam Berdarah Dengue (SISMONEV DBD)';
-  doc.text(sub, margin, 24.5);
+    'Sistem Informasi Pemantauan Program DBD, Chikungunya & Malaria (SIPANTAU-DCM)';
+  const subLines = doc.splitTextToSize(sub, maxWidth) as string[];
+  subLines.forEach((line, idx) => {
+    doc.text(line, margin, cursorY + idx * 4.2);
+  });
+  cursorY += subLines.length * 4.2 + 1.8;
 
   doc.setFontSize(8.5);
   doc.setTextColor(30, 41, 59);
-  doc.text(`Unit / Wilayah : ${options.scopeLabel}`, margin, 30.5);
-  doc.text(`Periode Data   : ${options.periodLabel}`, margin, 35);
+  doc.text(`Unit / Wilayah : ${options.scopeLabel}`, margin, cursorY);
+  cursorY += 4.5;
+  doc.text(`Periode Data   : ${options.periodLabel}`, margin, cursorY);
+  cursorY += 4.5;
+
   if (options.unitAddress && options.unitAddress !== '-') {
-    doc.text(`Alamat Unit    : ${options.unitAddress}`, margin, 39.5);
+    const addrLines = doc.splitTextToSize(
+      `Alamat Unit    : ${options.unitAddress}`,
+      maxWidth
+    ) as string[];
+    addrLines.forEach((line, idx) => {
+      doc.text(line, margin, cursorY + idx * 4.2);
+    });
+    cursorY += addrLines.length * 4.2;
   }
 
-  const lineY = options.unitAddress && options.unitAddress !== '-' ? 42.5 : 38;
+  const lineY = cursorY + 1;
   doc.setDrawColor(16, 185, 129);
   doc.setLineWidth(0.4);
   doc.line(margin, lineY, pageWidth - margin, lineY);
@@ -129,8 +153,12 @@ function drawTitimangsa(
   const lokasi = titimangsa.lokasiDefault?.trim() || 'Garut';
   const tanggalText = formatTitimangsaDate(titimangsa.tanggalCetak || new Date());
 
-  const leftX = margin + 8;
-  const rightX = pageWidth - margin - 72;
+  const isPortrait = pageWidth < 230;
+  const leftX = isPortrait ? margin + 4 : margin + 8;
+  const rightX = Math.max(
+    leftX + 74,
+    pageWidth - margin - (isPortrait ? 64 : 72)
+  );
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9.5);
@@ -165,8 +193,8 @@ function drawTitimangsa(
       : '-';
 
   doc.setFont('helvetica', 'bold');
-  doc.text(kepalaName, leftX, nameY);
-  doc.text(progName, rightX, nameY);
+  doc.text(kepalaName, leftX, nameY, { maxWidth: 70 });
+  doc.text(progName, rightX, nameY, { maxWidth: 66 });
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
@@ -183,6 +211,7 @@ function appendRecapSection(
 ): number {
   const margin = 14;
   const pageHeight = doc.internal.pageSize.getHeight();
+  const isPortrait = doc.internal.pageSize.getWidth() < 230;
   let y = startY;
 
   if (y + 24 > pageHeight - 16) {
@@ -263,8 +292,8 @@ function appendRecapSection(
     body,
     theme: 'grid',
     styles: {
-      fontSize: 7.5,
-      cellPadding: 1.8,
+      fontSize: isPortrait ? 6.2 : 7.5,
+      cellPadding: isPortrait ? 1.2 : 1.8,
       textColor: [30, 41, 59],
     },
     headStyles: {
@@ -273,7 +302,7 @@ function appendRecapSection(
       fontStyle: 'bold',
     },
     columnStyles: {
-      0: { halign: 'center', cellWidth: 9 },
+      0: { halign: 'center', cellWidth: isPortrait ? 6.5 : 9 },
       2: { halign: 'right' },
       3: { halign: 'right', fontStyle: 'bold' },
       4: { halign: 'right' },
@@ -325,11 +354,13 @@ export function exportDbdPdfReport(
   const pkmMap = new Map(puskesmasList.map((p) => [p.id, p.name]));
   const kelMap = new Map(kelurahanList.map((k) => [k.id, k]));
 
+  const orientation: PdfPageOrientation = options.orientation || 'landscape';
   const doc = new jsPDF({
-    orientation: 'landscape',
+    orientation,
     unit: 'mm',
     format: 'a4',
   });
+  const isPortrait = orientation === 'portrait';
 
   let currentY = drawReportHeader(doc, options);
 
@@ -339,7 +370,7 @@ export function exportDbdPdfReport(
       currentY,
       cases,
       options.periodLabel,
-      options.titimangsa,
+      options.scopeLabel,
       kelMap,
       kecMap
     );
@@ -453,8 +484,8 @@ export function exportDbdPdfReport(
       body: caseBody,
       theme: 'grid',
       styles: {
-        fontSize: 6.8,
-        cellPadding: 1.5,
+        fontSize: isPortrait ? 5.2 : 6.8,
+        cellPadding: isPortrait ? 0.9 : 1.5,
         textColor: [30, 41, 59],
       },
       headStyles: {
@@ -463,8 +494,8 @@ export function exportDbdPdfReport(
         fontStyle: 'bold',
       },
       columnStyles: {
-        0: { halign: 'center', cellWidth: 7 },
-        6: { halign: 'center', cellWidth: 7 },
+        0: { halign: 'center', cellWidth: isPortrait ? 5.5 : 7 },
+        6: { halign: 'center', cellWidth: isPortrait ? 5.5 : 7 },
       },
     });
 
@@ -522,8 +553,8 @@ export function exportDbdPdfReport(
       body: peBody,
       theme: 'grid',
       styles: {
-        fontSize: 7.2,
-        cellPadding: 1.6,
+        fontSize: isPortrait ? 5.8 : 7.2,
+        cellPadding: isPortrait ? 1.0 : 1.6,
         textColor: [30, 41, 59],
       },
       headStyles: {
@@ -532,7 +563,7 @@ export function exportDbdPdfReport(
         fontStyle: 'bold',
       },
       columnStyles: {
-        0: { halign: 'center', cellWidth: 8 },
+        0: { halign: 'center', cellWidth: isPortrait ? 6 : 8 },
         7: { halign: 'right' },
         8: { halign: 'right' },
         9: { halign: 'right' },
@@ -555,12 +586,14 @@ function appendLaporanBulananGolonganUmurSection(
   startY: number,
   cases: DbdCase[],
   periodLabel: string,
-  titimangsa: PdfTitimangsa,
+  scopeLabel: string,
   kelMap: Map<string, Kelurahan>,
   kecMap: Map<string, string>
 ): number {
   const margin = 14;
   const pageHeight = doc.internal.pageSize.getHeight();
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const isPortrait = pageWidth < 230;
   let y = startY;
 
   if (y + 30 > pageHeight - 16) {
@@ -569,14 +602,19 @@ function appendLaporanBulananGolonganUmurSection(
   }
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9.5);
+  doc.setFontSize(isPortrait ? 8.5 : 9.5);
   doc.setTextColor(15, 23, 42);
-  doc.text(`BULAN : ${periodLabel.split(' ')[0].toUpperCase()}`, margin, y);
+  doc.text(`PERIODE : ${periodLabel.toUpperCase()}`, margin, y);
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(11);
-  doc.text('JUMLAH PENDERITA DBD PER GOLONGAN UMUR', doc.internal.pageSize.getWidth() / 2, y, { align: 'center' });
-  doc.text('KABUPATEN GARUT TAHUN 2026', doc.internal.pageSize.getWidth() / 2, y + 5, { align: 'center' });
+  doc.setFontSize(isPortrait ? 9.5 : 11);
+  doc.text('JUMLAH PENDERITA DBD PER GOLONGAN UMUR', pageWidth / 2, y, {
+    align: 'center',
+  });
+  doc.setFontSize(isPortrait ? 8.5 : 10);
+  doc.text(scopeLabel.toUpperCase(), pageWidth / 2, y + 4.8, {
+    align: 'center',
+  });
 
   y += 10;
 
@@ -625,52 +663,63 @@ function appendLaporanBulananGolonganUmurSection(
     tot: { l: { p: 0, m: 0 }, p: { p: 0, m: 0 } },
   };
 
-  const body = cases.length > 0 ? cases.map((c, idx) => {
-    const kelObj = kelMap.get(c.kelurahanId);
-    const alamat = `${c.alamat}${kelObj ? `, ${kelObj.jenis === 'Desa' ? 'Desa' : 'Kel.'} ${kelObj.name}` : ''}, Kec. ${kecMap.get(c.kecamatanId) ?? '-'}`;
-    const umur = c.umur;
-    const isMale = c.jenisKelamin === 'L';
-    const isMeninggal = c.statusAkhir === 'Meninggal';
+  const body =
+    cases.length > 0
+      ? cases.map((c, idx) => {
+          const kelObj = kelMap.get(c.kelurahanId);
+          const alamat = `${c.alamat}${kelObj ? `, ${kelObj.jenis === 'Desa' ? 'Desa' : 'Kel.'} ${kelObj.name}` : ''}, Kec. ${kecMap.get(c.kecamatanId) ?? '-'}`;
+          const umur = c.umur;
+          const isMale = c.jenisKelamin === 'L';
+          const isMeninggal = c.statusAkhir === 'Meninggal';
 
-    let groupIdx = 0;
-    if (umur < 1) groupIdx = 0;
-    else if (umur <= 4) groupIdx = 1;
-    else if (umur <= 14) groupIdx = 2;
-    else if (umur <= 44) groupIdx = 3;
-    else groupIdx = 4;
+          let groupIdx = 0;
+          if (umur < 1) groupIdx = 0;
+          else if (umur <= 4) groupIdx = 1;
+          else if (umur <= 14) groupIdx = 2;
+          else if (umur <= 44) groupIdx = 3;
+          else groupIdx = 4;
 
-    const rowValues = Array(24).fill('');
-    const colOffset = groupIdx * 4 + (isMale ? 0 : 2);
-    const pVal = 1;
-    const mVal = isMeninggal ? 1 : 0;
+          const rowValues = Array(24).fill('');
+          const colOffset = groupIdx * 4 + (isMale ? 0 : 2);
+          const pVal = 1;
+          const mVal = isMeninggal ? 1 : 0;
 
-    rowValues[colOffset] = String(pVal);
-    rowValues[colOffset + 1] = mVal > 0 ? String(mVal) : '0';
+          rowValues[colOffset] = String(pVal);
+          rowValues[colOffset + 1] = mVal > 0 ? String(mVal) : '0';
 
-    const totOffset = isMale ? 20 : 22;
-    rowValues[totOffset] = String(pVal);
-    rowValues[totOffset + 1] = mVal > 0 ? String(mVal) : '0';
+          const totOffset = isMale ? 20 : 22;
+          rowValues[totOffset] = String(pVal);
+          rowValues[totOffset + 1] = mVal > 0 ? String(mVal) : '0';
 
-    const targetGroup = [totals.g1, totals.g2, totals.g3, totals.g4, totals.g5][groupIdx];
-    if (isMale) {
-      targetGroup.l.p += pVal;
-      targetGroup.l.m += mVal;
-      totals.tot.l.p += pVal;
-      totals.tot.l.m += mVal;
-    } else {
-      targetGroup.p.p += pVal;
-      targetGroup.p.m += mVal;
-      totals.tot.p.p += pVal;
-      totals.tot.p.m += mVal;
-    }
+          const targetGroup = [
+            totals.g1,
+            totals.g2,
+            totals.g3,
+            totals.g4,
+            totals.g5,
+          ][groupIdx];
+          if (isMale) {
+            targetGroup.l.p += pVal;
+            targetGroup.l.m += mVal;
+            totals.tot.l.p += pVal;
+            totals.tot.l.m += mVal;
+          } else {
+            targetGroup.p.p += pVal;
+            targetGroup.p.m += mVal;
+            totals.tot.p.p += pVal;
+            totals.tot.p.m += mVal;
+          }
 
-    return [
-      String(idx + 1),
-      c.namaPasien,
-      alamat,
-      ...rowValues,
-    ];
-  }) : [['-', '-', 'Tidak ada data kasus pada periode terpilih', ...Array(24).fill('0')]];
+          return [String(idx + 1), c.namaPasien, alamat, ...rowValues];
+        })
+      : [
+          [
+            '-',
+            '-',
+            'Tidak ada data kasus pada periode terpilih',
+            ...Array(24).fill('0'),
+          ],
+        ];
 
   const totalRow = [
     '',
@@ -692,8 +741,8 @@ function appendLaporanBulananGolonganUmurSection(
     body,
     theme: 'grid',
     styles: {
-      fontSize: 6.5,
-      cellPadding: 1.2,
+      fontSize: isPortrait ? 4.6 : 6.5,
+      cellPadding: isPortrait ? 0.55 : 1.2,
       textColor: [30, 41, 59],
       halign: 'center',
     },
@@ -705,9 +754,9 @@ function appendLaporanBulananGolonganUmurSection(
       valign: 'middle',
     },
     columnStyles: {
-      0: { cellWidth: 8 },
-      1: { cellWidth: 26, halign: 'left' },
-      2: { cellWidth: 50, halign: 'left' },
+      0: { cellWidth: isPortrait ? 5.5 : 8 },
+      1: { cellWidth: isPortrait ? 17 : 26, halign: 'left' },
+      2: { cellWidth: isPortrait ? 25 : 50, halign: 'left' },
     },
     didParseCell: (data) => {
       if (data.section === 'body' && data.row.index === body.length - 1) {
@@ -718,14 +767,14 @@ function appendLaporanBulananGolonganUmurSection(
   });
 
   const finalY = getLastTableY(doc, y + 40);
-  drawTitimangsa(doc, finalY + 6, titimangsa);
-
-  return finalY + 45;
+  return finalY + 7;
 }
 
 export function exportSingleCasePdfReport(
   dbdCase: DbdCase,
   context: {
+    title?: string;
+    orientation?: PdfPageOrientation;
     kabupatenName: string;
     kecamatanName: string;
     kelurahanName: string;
@@ -734,18 +783,25 @@ export function exportSingleCasePdfReport(
     titimangsa: PdfTitimangsa;
   }
 ): void {
+  const orientation: PdfPageOrientation = context.orientation || 'portrait';
   const doc = new jsPDF({
-    orientation: 'portrait',
+    orientation,
     unit: 'mm',
     format: 'a4',
   });
 
   let y = drawReportHeader(doc, {
-    title: `Laporan Kasus Individu DBD · ${dbdCase.noRegister}`,
+    title:
+      context.title?.trim() ||
+      `Laporan Kasus Individu DBD · ${dbdCase.noRegister}`,
     subtitle: 'Formulir Laporan Penyelidikan Epidemiologi & Klinis DBD',
     periodLabel: `Minggu Epidemiologi ${dbdCase.mingguEpidemiologi} (${dbdCase.tahun})`,
-    scopeLabel: context.puskesmasName !== '-' ? context.puskesmasName : context.kabupatenName,
+    scopeLabel:
+      context.puskesmasName !== '-'
+        ? context.puskesmasName
+        : context.kabupatenName,
     unitAddress: context.unitAddress,
+    orientation,
     titimangsa: context.titimangsa,
   });
 
@@ -778,9 +834,9 @@ export function exportSingleCasePdfReport(
     head: [['Parameter Laporan', 'Keterangan Data']],
     body: rows,
     theme: 'grid',
-    styles: { fontSize: 8.5, cellPadding: 2.2, textColor: [30, 41, 59] },
+    styles: { fontSize: 8.5, cellPadding: 2.1, textColor: [30, 41, 59] },
     headStyles: { fillColor: [0, 102, 71], textColor: [255, 255, 255], fontStyle: 'bold' },
-    columnStyles: { 0: { cellWidth: 62, fontStyle: 'bold' } },
+    columnStyles: { 0: { cellWidth: orientation === 'landscape' ? 80 : 62, fontStyle: 'bold' } },
   });
 
   y = getLastTableY(doc, y + 60) + 10;

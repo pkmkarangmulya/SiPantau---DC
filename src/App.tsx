@@ -4,6 +4,7 @@ import { CaseFormModal } from './components/CaseFormModal';
 import { CasesView } from './components/CasesView';
 import { DashboardView } from './components/DashboardView';
 import { ExportCenterView } from './components/ExportCenterView';
+import { ExportPreviewModal } from './components/ExportPreviewModal';
 import { MasterDataView } from './components/MasterDataView';
 import { MonitoringCasesView } from './components/MonitoringCasesView';
 import { PublicPortalView } from './components/PublicPortalView';
@@ -36,6 +37,7 @@ import { exportDbdWorkbook } from './utils/excelExport';
 import {
   exportDbdPdfReport,
   exportSingleCasePdfReport,
+  PdfPageOrientation,
   PdfTitimangsa,
 } from './utils/pdfExport';
 
@@ -71,6 +73,7 @@ export default function App() {
     firebaseConnected,
     isFirebaseAdmin,
     firebaseAuthEmail,
+    hasPasswordProvider,
     hasLinkedEmail,
     cloudSynced,
     authReady,
@@ -205,6 +208,16 @@ export default function App() {
   const [formModalOpen, setFormModalOpen] = useState(false);
   const [editingCase, setEditingCase] = useState<DbdCase | null>(null);
   const [detailCaseId, setDetailCaseId] = useState<string | null>(null);
+  const [exportPreview, setExportPreview] = useState<{
+    source: 'dashboard' | 'cases' | 'recap';
+    cases: DbdCase[];
+    periodLabel: string;
+    groupBy?: 'kabupaten' | 'kecamatan' | 'puskesmas' | 'kelurahan';
+    kabupatenKotaId?: string;
+    title: string;
+    orientation: PdfPageOrientation;
+    initialTab: 'bulanan' | 'rekap';
+  } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   const navAbortRef = useRef<AbortController | null>(null);
@@ -242,6 +255,7 @@ export default function App() {
         (tab === 'cms_program' ||
           tab === 'cms_berita' ||
           tab === 'puskesmas_list' ||
+          tab === 'dinkes_profile' ||
           tab === 'room_puskesmas' ||
           tab === 'settings_system') &&
         effectiveRole !== 'dinkes'
@@ -625,7 +639,8 @@ export default function App() {
 
   const handleQuickExportAll = (
     targetCases: DbdCase[] = scopedCases,
-    periodLabel = 'Tahun 2026'
+    periodLabel = 'Tahun 2026',
+    customTitle?: string
   ) => {
     const isPkm = currentUser.role === 'puskesmas';
     const isRs = currentUser.role === 'rumah_sakit';
@@ -696,12 +711,16 @@ export default function App() {
         kelurahanList,
       },
       {
+        reportTitle:
+          customTitle?.trim() ||
+          'Laporan Program Pengendalian Demam Berdarah Dengue (DBD)',
         includeRecapKabupaten: !isPkm && !isRs,
         includeRecapKecamatan: !isPkm,
         includeRecapPuskesmas: true,
         includeRecapKelurahan: true,
         includeCaseDetails: true,
         includePeVector: true,
+        includeLaporanBulananGolonganUmur: true,
         periodLabel,
         scopeLabel: isPkm || isRs
           ? unitScopeName
@@ -717,11 +736,13 @@ export default function App() {
     groupBy,
     periodLabel,
     kabupatenKotaId,
+    customTitle,
   }: {
     cases: DbdCase[];
     groupBy: 'kabupaten' | 'kecamatan' | 'puskesmas' | 'kelurahan';
     periodLabel: string;
     kabupatenKotaId?: string;
+    customTitle?: string;
   }) => {
     const isPkm = currentUser.role === 'puskesmas';
     const isRs = currentUser.role === 'rumah_sakit';
@@ -805,12 +826,16 @@ export default function App() {
       },
       {
         filename: `Rekapitulasi_DBD_Jabar_${groupBy}_${new Date().toISOString().slice(0, 10)}.xlsx`,
+        reportTitle:
+          customTitle?.trim() ||
+          `Rekapitulasi Wilayah Program DBD (${groupBy.toUpperCase()})`,
         includeRecapKabupaten: groupBy === 'kabupaten' || (!isPkm && !isRs),
         includeRecapKecamatan: groupBy === 'kecamatan' || !isPkm,
         includeRecapPuskesmas: true,
         includeRecapKelurahan: true,
         includeCaseDetails: true,
         includePeVector: false,
+        includeLaporanBulananGolonganUmur: true,
         periodLabel,
         scopeLabel: isPkm || isRs
           ? unitScopeName
@@ -823,7 +848,9 @@ export default function App() {
 
   const handleQuickExportPdf = (
     targetCases: DbdCase[] = scopedCases,
-    periodLabel = 'Tahun 2026'
+    periodLabel = 'Tahun 2026',
+    customTitle?: string,
+    orientation: PdfPageOrientation = 'landscape'
   ) => {
     const isPkm = currentUser.role === 'puskesmas';
     const isRs = currentUser.role === 'rumah_sakit';
@@ -899,7 +926,10 @@ export default function App() {
       },
       {
         filename: `Laporan_DBD_${slug}_${new Date().toISOString().slice(0, 10)}.pdf`,
-        title: 'Laporan Program Pengendalian Demam Berdarah Dengue (DBD)',
+        title:
+          customTitle?.trim() ||
+          'Laporan Program Pengendalian Demam Berdarah Dengue (DBD)',
+        orientation,
         periodLabel,
         scopeLabel: isPkm || isRs
           ? unitScopeName
@@ -911,10 +941,11 @@ export default function App() {
         includeRecapKelurahan: true,
         includeCaseDetails: true,
         includePeVector: true,
+        includeLaporanBulananGolonganUmur: true,
         titimangsa: activeTitimangsa,
       }
     );
-    showToast(`Laporan PDF (${targetCases.length} kasus) berhasil dicetak/diunduh.`);
+    showToast(`Laporan PDF (${targetCases.length} kasus, ${orientation}) berhasil dicetak/diunduh.`);
   };
 
   const handleExportRecapPdf = ({
@@ -922,11 +953,15 @@ export default function App() {
     groupBy,
     periodLabel,
     kabupatenKotaId,
+    customTitle,
+    orientation = 'landscape',
   }: {
     cases: DbdCase[];
     groupBy: 'kabupaten' | 'kecamatan' | 'puskesmas' | 'kelurahan';
     periodLabel: string;
     kabupatenKotaId?: string;
+    customTitle?: string;
+    orientation?: PdfPageOrientation;
   }) => {
     const isPkm = currentUser.role === 'puskesmas';
     const isRs = currentUser.role === 'rumah_sakit';
@@ -1010,7 +1045,10 @@ export default function App() {
       },
       {
         filename: `Rekapitulasi_DBD_Jabar_${groupBy}_${new Date().toISOString().slice(0, 10)}.pdf`,
-        title: `Rekapitulasi Wilayah Program DBD (${groupBy.toUpperCase()})`,
+        title:
+          customTitle?.trim() ||
+          `Rekapitulasi Wilayah Program DBD (${groupBy.toUpperCase()})`,
+        orientation,
         periodLabel,
         scopeLabel: isPkm || isRs
           ? unitScopeName
@@ -1025,7 +1063,7 @@ export default function App() {
         titimangsa: activeTitimangsa,
       }
     );
-    showToast('Laporan rekapitulasi wilayah (.pdf) berhasil dicetak/diunduh.');
+    showToast(`Laporan rekapitulasi wilayah (${orientation}) berhasil dicetak/diunduh.`);
   };
 
   const handleEnterPuskesmas = (pkm: Puskesmas) => {
@@ -1280,8 +1318,36 @@ export default function App() {
                 rsSettings={rsPageCfg}
                 onNavigate={(tab) => void navigateViaAjax(tab, true)}
                 onOpenNewCase={handleOpenNewCase}
-                onQuickExport={() => handleQuickExportAll(scopedCases, 'Tahun 2026')}
-                onQuickExportPdf={() => handleQuickExportPdf(scopedCases, 'Tahun 2026')}
+                onQuickExport={(targetCases, periodLabel) =>
+                  setExportPreview({
+                    source: 'dashboard',
+                    cases: targetCases,
+                    periodLabel,
+                    title: 'Laporan Program Pengendalian Demam Berdarah Dengue (DBD)',
+                    orientation: 'landscape',
+                    initialTab: 'bulanan',
+                  })
+                }
+                onQuickExportPdf={(targetCases, periodLabel) =>
+                  setExportPreview({
+                    source: 'dashboard',
+                    cases: targetCases,
+                    periodLabel,
+                    title: 'Laporan Program Pengendalian Demam Berdarah Dengue (DBD)',
+                    orientation: 'landscape',
+                    initialTab: 'bulanan',
+                  })
+                }
+                onPreviewReport={(targetCases, periodLabel) =>
+                  setExportPreview({
+                    source: 'dashboard',
+                    cases: targetCases,
+                    periodLabel,
+                    title: 'Laporan Program Pengendalian Demam Berdarah Dengue (DBD)',
+                    orientation: 'landscape',
+                    initialTab: 'bulanan',
+                  })
+                }
                 onSelectCase={(c) => setDetailCaseId(c.id)}
                 onBackToDinkes={backToDinkesHandler}
               />
@@ -1334,10 +1400,34 @@ export default function App() {
                   }
                 }}
                 onExportFiltered={(filtered, periodLabel) =>
-                  handleQuickExportAll(filtered, periodLabel)
+                  setExportPreview({
+                    source: 'cases',
+                    cases: filtered,
+                    periodLabel,
+                    title: 'Laporan Data Kasus Program DBD',
+                    orientation: 'landscape',
+                    initialTab: 'rekap',
+                  })
                 }
                 onExportFilteredPdf={(filtered, periodLabel) =>
-                  handleQuickExportPdf(filtered, periodLabel)
+                  setExportPreview({
+                    source: 'cases',
+                    cases: filtered,
+                    periodLabel,
+                    title: 'Laporan Data Kasus Program DBD',
+                    orientation: 'landscape',
+                    initialTab: 'rekap',
+                  })
+                }
+                onPreviewFiltered={(filtered, periodLabel) =>
+                  setExportPreview({
+                    source: 'cases',
+                    cases: filtered,
+                    periodLabel,
+                    title: 'Laporan Data Kasus Program DBD',
+                    orientation: 'landscape',
+                    initialTab: 'rekap',
+                  })
                 }
                 onQuickVerify={(id) => {
                   verifyCase(id, 'Terverifikasi');
@@ -1389,8 +1479,42 @@ export default function App() {
                 dinkesSettings={dinkesPageCfg}
                 puskesmasSettings={puskesmasPageCfg}
                 rsSettings={rsPageCfg}
-                onExportRecap={handleExportRecap}
-                onExportRecapPdf={handleExportRecapPdf}
+                onExportRecap={(params) =>
+                  setExportPreview({
+                    source: 'recap',
+                    cases: params.cases,
+                    periodLabel: params.periodLabel,
+                    groupBy: params.groupBy,
+                    kabupatenKotaId: params.kabupatenKotaId,
+                    title: `Rekapitulasi Wilayah Program DBD (${params.groupBy.toUpperCase()})`,
+                    orientation: 'landscape',
+                    initialTab: 'rekap',
+                  })
+                }
+                onExportRecapPdf={(params) =>
+                  setExportPreview({
+                    source: 'recap',
+                    cases: params.cases,
+                    periodLabel: params.periodLabel,
+                    groupBy: params.groupBy,
+                    kabupatenKotaId: params.kabupatenKotaId,
+                    title: `Rekapitulasi Wilayah Program DBD (${params.groupBy.toUpperCase()})`,
+                    orientation: 'landscape',
+                    initialTab: 'rekap',
+                  })
+                }
+                onPreviewRecap={(params) =>
+                  setExportPreview({
+                    source: 'recap',
+                    cases: params.cases,
+                    periodLabel: params.periodLabel,
+                    groupBy: params.groupBy,
+                    kabupatenKotaId: params.kabupatenKotaId,
+                    title: `Rekapitulasi Wilayah Program DBD (${params.groupBy.toUpperCase()})`,
+                    orientation: 'landscape',
+                    initialTab: 'rekap',
+                  })
+                }
                 onBackToDinkes={backToDinkesHandler}
               />
             )}
@@ -1531,8 +1655,8 @@ export default function App() {
                   }
                   return res;
                 }}
-                onUpdateAccountProfile={(payload) => {
-                  const res = updateAccountProfile(payload);
+                onUpdateAccountProfile={async (payload) => {
+                  const res = await updateAccountProfile(payload);
                   if (res.ok) {
                     showToast('Profil akun petugas berhasil diperbarui.');
                   }
@@ -1546,6 +1670,8 @@ export default function App() {
                   return res;
                 }}
                 firebaseConnected={firebaseConnected}
+                firebaseAuthEmail={firebaseAuthEmail}
+                hasPasswordProvider={hasPasswordProvider}
                 hasLinkedEmail={hasLinkedEmail}
                 onLinkEmail={async (email) => {
                   const res = await linkUserEmail(email);
@@ -1587,30 +1713,29 @@ export default function App() {
 
             {activeTab === 'dinkes_profile' && currentUser.role === 'dinkes' && (
               <DinkesProfileView
+                dinkesSettings={dinkesPageCfg}
+                onUpdateDinkesSettings={updateDinkesPageSettings}
+                onSaved={() =>
+                  showToast('Profil Dinas Kesehatan berhasil diperbarui.')
+                }
+              />
+            )}
+
+            {activeTab === 'master' && currentUser.role === 'dinkes' && (
+              <MasterDataView
+                activeSubMenu={activeMasterSubMenu}
+                currentAccountId={rawAccount?.id ?? currentUser.id}
                 currentUser={currentUser}
                 rawAccount={rawAccount}
-                dinkesSettings={dinkesPageCfg}
                 firebaseConnected={firebaseConnected}
                 isFirebaseAdmin={isFirebaseAdmin}
                 firebaseAuthEmail={firebaseAuthEmail}
                 cloudSynced={cloudSynced}
+                syncError={syncError}
                 hasLinkedEmail={hasLinkedEmail}
+                hasPasswordProvider={hasPasswordProvider}
                 onConnectGoogleAdmin={() => loginWithGoogle('dinkes')}
-                onUpdateDinkesSettings={updateDinkesPageSettings}
-                onUpdateAccountProfile={(payload) => {
-                  const res = updateAccountProfile(payload);
-                  if (res.ok) {
-                    showToast('Profil akun administrator berhasil diperbarui.');
-                  }
-                  return res;
-                }}
-                onChangePassword={async (payload) => {
-                  const res = await changeAccountPassword(payload);
-                  if (res.ok) {
-                    showToast('Kata sandi berhasil diperbarui.');
-                  }
-                  return res;
-                }}
+                onRetryCloudSync={retryCloudSync}
                 onLinkEmail={async (email) => {
                   const res = await linkUserEmail(email);
                   if (res.ok) {
@@ -1618,48 +1743,20 @@ export default function App() {
                   }
                   return res;
                 }}
-              />
-            )}
-
-            {activeTab === 'master' && currentUser.role === 'dinkes' && (
-              activeMasterSubMenu === 'profil_dinkes' ? (
-                <DinkesProfileView
-                  currentUser={currentUser}
-                  rawAccount={rawAccount}
-                  dinkesSettings={dinkesPageCfg}
-                  firebaseConnected={firebaseConnected}
-                  isFirebaseAdmin={isFirebaseAdmin}
-                  firebaseAuthEmail={firebaseAuthEmail}
-                  cloudSynced={cloudSynced}
-                  hasLinkedEmail={hasLinkedEmail}
-                  onConnectGoogleAdmin={() => loginWithGoogle('dinkes')}
-                  onUpdateDinkesSettings={updateDinkesPageSettings}
-                  onUpdateAccountProfile={(payload) => {
-                    const res = updateAccountProfile(payload);
-                    if (res.ok) {
-                      showToast('Profil akun administrator berhasil diperbarui.');
-                    }
-                    return res;
-                  }}
-                  onChangePassword={async (payload) => {
-                    const res = await changeAccountPassword(payload);
-                    if (res.ok) {
-                      showToast('Kata sandi berhasil diperbarui.');
-                    }
-                    return res;
-                  }}
-                  onLinkEmail={async (email) => {
-                    const res = await linkUserEmail(email);
-                    if (res.ok) {
-                      showToast(res.message || 'Email berhasil ditautkan ke akun Anda.');
-                    }
-                    return res;
-                  }}
-                />
-              ) : (
-              <MasterDataView
-                activeSubMenu={activeMasterSubMenu}
-                currentAccountId={rawAccount?.id ?? currentUser.id}
+                onUpdateOwnAccountProfile={async (payload) => {
+                  const res = await updateAccountProfile(payload);
+                  if (res.ok) {
+                    showToast('Profil akun administrator berhasil diperbarui.');
+                  }
+                  return res;
+                }}
+                onChangeOwnPassword={async (payload) => {
+                  const res = await changeAccountPassword(payload);
+                  if (res.ok) {
+                    showToast('Kata sandi berhasil diperbarui.');
+                  }
+                  return res;
+                }}
                 accounts={accounts}
                 kabupatenKotaList={kabupatenKotaList}
                 kecamatanList={kecamatanList}
@@ -1714,8 +1811,8 @@ export default function App() {
                   return res;
                 }}
                 onAddAccount={addOfficerAccount}
-                onUpdateAccount={(id, payload) => {
-                  const res = updateOfficerAccount(id, payload);
+                onUpdateAccount={async (id, payload) => {
+                  const res = await updateOfficerAccount(id, payload);
                   if (res.ok) {
                     showToast('Data akun petugas berhasil diperbarui.');
                   }
@@ -1733,7 +1830,6 @@ export default function App() {
                   showToast('Data simulasi berhasil dikembalikan ke kondisi awal.');
                 }}
               />
-              )
             )}
           </div>
         </main>
@@ -1764,10 +1860,12 @@ export default function App() {
         puskesmasList={puskesmasList}
         kelurahanList={kelurahanList}
         onEdit={handleOpenEditCase}
-        onExportPdf={(dbdCase) => {
+        onExportPdf={(dbdCase, opts) => {
           const pkm = puskesmasList.find((p) => p.id === dbdCase.puskesmasId);
           const accountSource = rawAccount ?? currentUser;
           exportSingleCasePdfReport(dbdCase, {
+            title: opts?.title,
+            orientation: opts?.orientation,
             kabupatenName:
               kabupatenKotaList.find((k) => k.id === dbdCase.kabupatenKotaId)?.name ??
               '-',
@@ -1793,7 +1891,9 @@ export default function App() {
                 pkm?.nipKepalaPuskesmas || activeTitimangsa.nipKepalaPuskesmas,
             },
           });
-          showToast(`Laporan kasus ${dbdCase.noRegister} (PDF) berhasil dicetak.`);
+          showToast(
+            `Laporan kasus ${dbdCase.noRegister} (${opts?.orientation === 'landscape' ? 'Landscape' : 'Portrait'}) berhasil dicetak.`
+          );
         }}
         onDelete={(id) => {
           deleteCase(id);
@@ -1804,6 +1904,150 @@ export default function App() {
           showToast(`Status kasus diubah menjadi ${status}.`);
         }}
       />
+
+      {exportPreview && (() => {
+        const isPkm = currentUser.role === 'puskesmas';
+        const isRs = currentUser.role === 'rumah_sakit';
+        const kabFilter = exportPreview.kabupatenKotaId;
+        const rsKabId = kabFilter || currentUser.kabupatenKotaId || 'kab-3205';
+        const kabScope = isPkm && currentUser.kabupatenKotaId
+          ? kabupatenKotaList.filter((k) => k.id === currentUser.kabupatenKotaId)
+          : isRs
+            ? kabupatenKotaList.filter((k) => k.id === rsKabId)
+            : kabFilter
+              ? kabupatenKotaList.filter((k) => k.id === kabFilter)
+              : kabupatenKotaList;
+        const kecScope = isPkm && currentUser.kecamatanId
+          ? kecamatanList.filter((k) => k.id === currentUser.kecamatanId)
+          : isRs
+            ? kecamatanList.filter((k) => k.kabupatenKotaId === rsKabId)
+            : kabFilter
+              ? kecamatanList.filter((k) => k.kabupatenKotaId === kabFilter)
+              : kecamatanList;
+        const pkmScope = isPkm && currentUser.puskesmasId
+          ? puskesmasList.filter((p) => p.id === currentUser.puskesmasId)
+          : isRs
+            ? puskesmasList.filter((p) => p.kabupatenKotaId === rsKabId)
+            : kabFilter
+              ? puskesmasList.filter((p) => p.kabupatenKotaId === kabFilter)
+              : puskesmasList;
+        const kelScope = isPkm && currentUser.puskesmasId
+          ? kelurahanList.filter((k) => k.puskesmasId === currentUser.puskesmasId)
+          : isRs
+            ? kelurahanList.filter((k) => k.kabupatenKotaId === rsKabId)
+            : kabFilter
+              ? kelurahanList.filter((k) => k.kabupatenKotaId === kabFilter)
+              : kelurahanList;
+
+        const unitScopeName = (activePuskesmas?.name || currentUser.unitName).replace(
+          /\s*\(Mode Admin\)\s*$/i,
+          ''
+        );
+        const selectedKabName = kabFilter
+          ? kabupatenKotaList.find((k) => k.id === kabFilter)?.name
+          : undefined;
+        const previewScopeLabel =
+          isPkm || isRs
+            ? unitScopeName
+            : selectedKabName || 'Provinsi Jawa Barat (27 Kab/Kota)';
+
+        return (
+          <ExportPreviewModal
+            isOpen
+            onClose={() => setExportPreview(null)}
+            cases={exportPreview.cases}
+            recapKab={
+              !isPkm && !isRs
+                ? computeRegionalRecap(
+                    exportPreview.cases,
+                    'kabupaten',
+                    kecScope,
+                    pkmScope,
+                    kelScope,
+                    kabScope
+                  )
+                : []
+            }
+            recapKec={computeRegionalRecap(
+              exportPreview.cases,
+              'kecamatan',
+              kecScope,
+              pkmScope,
+              kelScope,
+              kabScope
+            )}
+            recapPkm={computeRegionalRecap(
+              exportPreview.cases,
+              'puskesmas',
+              kecScope,
+              pkmScope,
+              kelScope,
+              kabScope
+            )}
+            recapKel={computeRegionalRecap(
+              exportPreview.cases,
+              'kelurahan',
+              kecScope,
+              pkmScope,
+              kelScope,
+              kabScope
+            )}
+            kecamatanList={kecScope}
+            puskesmasList={pkmScope}
+            kelurahanList={kelScope}
+            monthLabel={exportPreview.periodLabel}
+            scopeLabel={previewScopeLabel}
+            titimangsa={activeTitimangsa}
+            reportTitle={exportPreview.title}
+            onChangeReportTitle={(title) =>
+              setExportPreview((prev) => (prev ? { ...prev, title } : prev))
+            }
+            orientation={exportPreview.orientation}
+            onChangeOrientation={(orientation) =>
+              setExportPreview((prev) =>
+                prev ? { ...prev, orientation } : prev
+              )
+            }
+            initialTab={exportPreview.initialTab}
+            onDownloadExcel={(title) => {
+              if (exportPreview.source === 'recap' && exportPreview.groupBy) {
+                handleExportRecap({
+                  cases: exportPreview.cases,
+                  groupBy: exportPreview.groupBy,
+                  periodLabel: exportPreview.periodLabel,
+                  kabupatenKotaId: exportPreview.kabupatenKotaId,
+                  customTitle: title,
+                });
+              } else {
+                handleQuickExportAll(
+                  exportPreview.cases,
+                  exportPreview.periodLabel,
+                  title
+                );
+              }
+            }}
+            onDownloadPdf={(title, orientation) => {
+              if (exportPreview.source === 'recap' && exportPreview.groupBy) {
+                handleExportRecapPdf({
+                  cases: exportPreview.cases,
+                  groupBy: exportPreview.groupBy,
+                  periodLabel: exportPreview.periodLabel,
+                  kabupatenKotaId: exportPreview.kabupatenKotaId,
+                  customTitle: title,
+                  orientation,
+                });
+              } else {
+                handleQuickExportPdf(
+                  exportPreview.cases,
+                  exportPreview.periodLabel,
+                  title,
+                  orientation
+                );
+              }
+            }}
+          />
+        );
+      })()}
     </div>
   );
 }

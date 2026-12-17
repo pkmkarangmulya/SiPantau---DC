@@ -19,7 +19,6 @@ export interface AjaxNavPayload {
 export const MASTER_SUB_MENU_TITLES: Record<MasterSubMenu, string> = {
   wilayah: 'Master Wilayah',
   akun: 'Data Akun',
-  profil_dinkes: 'Profil Dinkes',
 };
 
 export const SETTINGS_SUB_MENU_TITLES: Record<SettingsSubMenu, string> = {
@@ -101,7 +100,7 @@ const FALLBACK_META: Record<ActiveTab, Omit<AjaxNavPayload, 'fetchedAt'>> = {
     title: 'Profil Dinkes',
     breadcrumb: 'Program DBD / Profil Dinkes',
     subtitle:
-      'Kelola identitas instansi Dinas Kesehatan, profil petugas administrator, dan keamanan kata sandi.',
+      'Profil resmi Dinas Kesehatan: Kepala Dinas, Kepala Bidang, Sub-Koordinator, Programer, alamat, kontak, dan visi misi instansi.',
   },
   cms_program: {
     id: 'cms_program',
@@ -122,7 +121,7 @@ const FALLBACK_META: Record<ActiveTab, Omit<AjaxNavPayload, 'fetchedAt'>> = {
     title: 'Master Wilayah & Akun',
     breadcrumb: 'Program DBD / Master Wilayah & Akun',
     subtitle:
-      'Master wilayah Provinsi Jawa Barat (Kab/Kota hingga Desa/Kelurahan), proyeksi penduduk, dan manajemen akun petugas.',
+      'Master wilayah, manajemen akun petugas, sinkronisasi Cloud Firestore, dan penautan alamat email akun.',
   },
   settings_system: {
     id: 'settings_system',
@@ -294,6 +293,7 @@ export function getInitialTabFromUrl(): ActiveTab {
         'vector',
         'export',
         'puskesmas_list',
+        'dinkes_profile',
         'cms_program',
         'cms_berita',
         'master',
@@ -343,7 +343,7 @@ export function getInitialMasterSubMenuFromUrl(): MasterSubMenu {
     const mod = params.get('modul');
     if (mod === 'master') {
       const sub = params.get('sub') as MasterSubMenu | null;
-      if (sub === 'wilayah' || sub === 'akun' || sub === 'profil_dinkes') {
+      if (sub === 'wilayah' || sub === 'akun') {
         return sub;
       }
     }

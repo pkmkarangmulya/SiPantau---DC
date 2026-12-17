@@ -502,7 +502,7 @@ export const DEFAULT_PARTNER_LOGO_STYLE: HomeHeaderLogoStyleConfig = {
 };
 
 export const DEFAULT_HOME_SETTINGS: HomeLandingSettings = {
-  brandName: 'SIPANTAU-DC',
+  brandName: 'SIPANTAU-DCM',
   brandLogoUrl: '',
   brandLogoStyle: DEFAULT_BRAND_LOGO_STYLE,
   headerHeightPx: 68,
@@ -525,7 +525,7 @@ export const DEFAULT_HOME_SETTINGS: HomeLandingSettings = {
   heroSecondaryCta: 'Lihat Dasboard',
   heroStatusPrefix: 'Menu Radial Aktif:',
   heroStatusSuffix: 'Navigasi Cepat',
-  radialHubTitle: 'SIPANTAU-DC',
+  radialHubTitle: 'SIPANTAU-DCM',
   radialNodes: {
     login: { label: 'Login', sublabel: 'Masuk ke Sistem' },
     standar: { label: 'Standar Program', sublabel: 'Acuan Kemenkes' },
@@ -587,7 +587,7 @@ export const DEFAULT_HOME_SETTINGS: HomeLandingSettings = {
     },
   ],
   footerLeft:
-    'SIPANTAU-DC · Sistem Informasi Pencatatan & Pelaporan Program DBD',
+    'SIPANTAU-DCM · Sistem Informasi Pencatatan & Pelaporan Program DBD, Chikungunya & Malaria',
   footerRight: 'Manajemen Kesehatan Kabupaten Garut',
 };
 
@@ -622,7 +622,7 @@ export const EPUS_TYPOGRAPHY_PRESET_CONFIG: TypographySettings = {
 
 export const DEFAULT_LOGIN_FORM_SETTINGS: LoginFormSettings = {
   modalTitle: 'Masuk ke Sistem',
-  modalSubtitle: 'SIPANTAU-DC · Dinkes, Puskesmas & Rumah Sakit',
+  modalSubtitle: 'SIPANTAU-DCM · Dinkes, Puskesmas & Rumah Sakit',
   usernameLabel: 'Username (Kode Faskes / Admin) atau Email',
   usernamePlaceholder: 'Masukkan username atau email',
   passwordLabel: 'Kata Sandi',
@@ -641,7 +641,7 @@ export const DEFAULT_LOGIN_FORM_SETTINGS: LoginFormSettings = {
 };
 
 export const DEFAULT_DINKES_PAGE_SETTINGS: DinkesPageSettings = {
-  sidebarBrandTitle: 'SISMONEV DBD',
+  sidebarBrandTitle: 'SIPANTAU-DCM',
   sidebarFooterText: 'Surveilans DBD · Kab. Garut',
   navDashboard: 'Ringkasan Program',
   navRoomPuskesmas: 'Room Puskesmas',
@@ -771,6 +771,23 @@ export const DEFAULT_DINKES_PAGE_SETTINGS: DinkesPageSettings = {
   kepalaDinkesPangkat: 'Pembina Utama Muda (IV/c)',
   kabidP2pNama: 'Asep Surachman, SKM., M.KM',
   kabidP2pNip: '19780512 200312 1 004',
+  kabidP2pJabatan: 'Kepala Bidang Pencegahan & Pengendalian Penyakit (P2P)',
+  subKoordNama: 'dr. Hendra Wijaya, M.Epid',
+  subKoordNip: '19820419 201001 1 007',
+  subKoordJabatan: 'Sub-Koordinator P2PM & Penyakit Tular Vektor',
+  programerNama: 'Rizky Nurul Hakim, SKM',
+  programerNip: '19910722 201903 1 005',
+  programerJabatan: 'Programer Pengelola DBD, Chikungunya & Malaria',
+  programerPhone: '0812-2345-3205',
+  programerList: [
+    {
+      id: 'prog-1',
+      nama: 'Rizky Nurul Hakim, SKM',
+      nip: '19910722 201903 1 005',
+      jabatan: 'Programer Pengelola DBD, Chikungunya & Malaria',
+      phone: '0812-2345-3205',
+    },
+  ],
   alamatKantor: 'Jl. Proklamasi No. 11, Jayaraga, Kec. Tarogong Kidul, Kabupaten Garut, Jawa Barat 44151',
   teleponKantor: '(0262) 233174',
   hotlineDbd: '0811-2002-3205',
@@ -780,7 +797,7 @@ export const DEFAULT_DINKES_PAGE_SETTINGS: DinkesPageSettings = {
 };
 
 export const DEFAULT_PUSKESMAS_PAGE_SETTINGS: PuskesmasPageSettings = {
-  sidebarBrandTitle: 'SISMONEV DBD',
+  sidebarBrandTitle: 'SIPANTAU-DCM',
   sidebarFooterText: 'Surveilans DBD · Kab. Garut',
   navDashboard: 'Ringkasan Program',
   navCases: 'Data Kasus & Input',
@@ -880,7 +897,7 @@ export const DEFAULT_PUSKESMAS_PAGE_SETTINGS: PuskesmasPageSettings = {
 };
 
 export const DEFAULT_RS_PAGE_SETTINGS: RsPageSettings = {
-  sidebarBrandTitle: 'SISMONEV DBD',
+  sidebarBrandTitle: 'SIPANTAU-DCM',
   sidebarFooterText: 'Surveilans DBD · Rumah Sakit',
   navDashboard: 'Ringkasan Program',
   navCases: 'Data Kasus & Input',
@@ -1009,16 +1026,20 @@ export function mergeSystemSettings(
       : DEFAULT_SYSTEM_SETTINGS.typographyPresetId;
 
   const migratedBrandName =
-    savedHome?.brandName === 'SISMONEV DBD'
+    savedHome?.brandName === 'SISMONEV DBD' ||
+    savedHome?.brandName === 'SIPANTAU-DC'
       ? DEFAULT_HOME_SETTINGS.brandName
       : savedHome?.brandName || DEFAULT_HOME_SETTINGS.brandName;
   const migratedHubTitle =
-    savedHome?.radialHubTitle === 'SISMONEV DBD'
+    savedHome?.radialHubTitle === 'SISMONEV DBD' ||
+    savedHome?.radialHubTitle === 'SIPANTAU-DC'
       ? DEFAULT_HOME_SETTINGS.radialHubTitle
       : savedHome?.radialHubTitle || DEFAULT_HOME_SETTINGS.radialHubTitle;
   const migratedFooterLeft =
-    savedHome?.footerLeft && savedHome.footerLeft.startsWith('SISMONEV DBD')
-      ? savedHome.footerLeft.replace(/^SISMONEV DBD/, 'SIPANTAU-DC')
+    savedHome?.footerLeft &&
+    (savedHome.footerLeft.startsWith('SISMONEV DBD') ||
+      savedHome.footerLeft.startsWith('SIPANTAU-DC'))
+      ? DEFAULT_HOME_SETTINGS.footerLeft
       : savedHome?.footerLeft || DEFAULT_HOME_SETTINGS.footerLeft;
   const migratedFooterRight =
     savedHome?.footerRight === 'Navigasi AJAX · Manajemen Kesehatan Kabupaten Garut'
@@ -1136,18 +1157,58 @@ export function mergeSystemSettings(
     loginFormSettings: {
       ...DEFAULT_LOGIN_FORM_SETTINGS,
       ...(saved.loginFormSettings || {}),
+      modalSubtitle:
+        !saved.loginFormSettings?.modalSubtitle ||
+        saved.loginFormSettings.modalSubtitle.startsWith('SIPANTAU-DC ·') ||
+        saved.loginFormSettings.modalSubtitle.startsWith('SISMONEV DBD')
+          ? DEFAULT_LOGIN_FORM_SETTINGS.modalSubtitle
+          : saved.loginFormSettings.modalSubtitle,
     },
     dinkesPageSettings: {
       ...DEFAULT_DINKES_PAGE_SETTINGS,
       ...(saved.dinkesPageSettings || {}),
+      programerList:
+        Array.isArray(saved.dinkesPageSettings?.programerList)
+          ? saved.dinkesPageSettings.programerList
+          : saved.dinkesPageSettings?.programerNama
+            ? [
+                {
+                  id: 'prog-1',
+                  nama: saved.dinkesPageSettings.programerNama,
+                  nip: saved.dinkesPageSettings.programerNip || '',
+                  jabatan:
+                    saved.dinkesPageSettings.programerJabatan ||
+                    'Programer Pengelola DBD, Chikungunya & Malaria',
+                  phone: saved.dinkesPageSettings.programerPhone || '',
+                },
+              ]
+            : DEFAULT_DINKES_PAGE_SETTINGS.programerList,
+      sidebarBrandTitle:
+        !saved.dinkesPageSettings?.sidebarBrandTitle ||
+        saved.dinkesPageSettings.sidebarBrandTitle === 'SISMONEV DBD' ||
+        saved.dinkesPageSettings.sidebarBrandTitle === 'SIPANTAU-DC'
+          ? DEFAULT_DINKES_PAGE_SETTINGS.sidebarBrandTitle
+          : saved.dinkesPageSettings.sidebarBrandTitle,
     },
     puskesmasPageSettings: {
       ...DEFAULT_PUSKESMAS_PAGE_SETTINGS,
       ...(saved.puskesmasPageSettings || {}),
+      sidebarBrandTitle:
+        !saved.puskesmasPageSettings?.sidebarBrandTitle ||
+        saved.puskesmasPageSettings.sidebarBrandTitle === 'SISMONEV DBD' ||
+        saved.puskesmasPageSettings.sidebarBrandTitle === 'SIPANTAU-DC'
+          ? DEFAULT_PUSKESMAS_PAGE_SETTINGS.sidebarBrandTitle
+          : saved.puskesmasPageSettings.sidebarBrandTitle,
     },
     rsPageSettings: {
       ...DEFAULT_RS_PAGE_SETTINGS,
       ...(saved.rsPageSettings || {}),
+      sidebarBrandTitle:
+        !saved.rsPageSettings?.sidebarBrandTitle ||
+        saved.rsPageSettings.sidebarBrandTitle === 'SISMONEV DBD' ||
+        saved.rsPageSettings.sidebarBrandTitle === 'SIPANTAU-DC'
+          ? DEFAULT_RS_PAGE_SETTINGS.sidebarBrandTitle
+          : saved.rsPageSettings.sidebarBrandTitle,
     },
   };
 }

@@ -1,8 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
   CheckCircle2,
   Edit3,
+  Eye,
+  Pencil,
   Printer,
   Trash2,
   X,
@@ -23,6 +26,7 @@ import {
   formatNumberId,
   getAgeGroup,
 } from '../utils/epidemiology';
+import { PdfPageOrientation } from '../utils/pdfExport';
 
 interface CaseDetailModalProps {
   dbdCase: DbdCase | null;
@@ -40,7 +44,10 @@ interface CaseDetailModalProps {
     note?: string,
     klbFlag?: boolean
   ) => void;
-  onExportPdf?: (dbdCase: DbdCase) => void;
+  onExportPdf?: (
+    dbdCase: DbdCase,
+    options?: { title: string; orientation: PdfPageOrientation }
+  ) => void;
 }
 
 export function CaseDetailModal({
@@ -58,6 +65,20 @@ export function CaseDetailModal({
 }: CaseDetailModalProps) {
   const [note, setNote] = useState(dbdCase?.verificationNote || '');
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [showPrintPreview, setShowPrintPreview] = useState(false);
+  const [printTitle, setPrintTitle] = useState('');
+  const [printOrientation, setPrintOrientation] =
+    useState<PdfPageOrientation>('portrait');
+
+  useEffect(() => {
+    setNote(dbdCase?.verificationNote || '');
+    setConfirmDelete(false);
+    setShowPrintPreview(false);
+    setPrintTitle(
+      dbdCase ? `Laporan Kasus Individu DBD · ${dbdCase.noRegister}` : ''
+    );
+    setPrintOrientation('portrait');
+  }, [dbdCase]);
 
   if (!dbdCase) return null;
 
@@ -130,6 +151,167 @@ export function CaseDetailModal({
         </div>
 
         <div className="flex-1 overflow-y-auto p-6 space-y-6 text-sm">
+          {showPrintPreview ? (
+            <div className="space-y-4">
+              <div className="p-4 rounded-xl bg-kemenkes-50/80 border border-kemenkes-200 grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+                <div className="md:col-span-7">
+                  <label
+                    htmlFor="case-pdf-title"
+                    className="flex items-center gap-1.5 text-xs font-semibold text-kemenkes-950 mb-1"
+                  >
+                    <Pencil className="w-3.5 h-3.5 text-kemenkes-700" />
+                    <span>Judul Laporan PDF</span>
+                  </label>
+                  <input
+                    id="case-pdf-title"
+                    type="text"
+                    value={printTitle}
+                    onChange={(e) => setPrintTitle(e.target.value)}
+                    placeholder={`Laporan Kasus Individu DBD · ${dbdCase.noRegister}`}
+                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-kemenkes-600"
+                  />
+                </div>
+                <div className="md:col-span-5">
+                  <div className="text-xs font-semibold text-kemenkes-950 mb-1">
+                    Orientasi Halaman
+                  </div>
+                  <div className="grid grid-cols-2 gap-1 p-1 bg-white rounded-xl border border-kemenkes-200">
+                    <button
+                      type="button"
+                      onClick={() => setPrintOrientation('portrait')}
+                      className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
+                        printOrientation === 'portrait'
+                          ? 'bg-kemenkes-700 text-white shadow-xs'
+                          : 'text-slate-600 hover:text-kemenkes-950'
+                      }`}
+                    >
+                      Portrait
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPrintOrientation('landscape')}
+                      className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
+                        printOrientation === 'landscape'
+                          ? 'bg-kemenkes-700 text-white shadow-xs'
+                          : 'text-slate-600 hover:text-kemenkes-950'
+                      }`}
+                    >
+                      Landscape
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div
+                className={`${
+                  printOrientation === 'portrait' ? 'max-w-xl mx-auto' : 'w-full'
+                } bg-white border border-slate-300 rounded-xl p-5 shadow-xs space-y-4 transition-all duration-200`}
+              >
+                <div className="border-t-4 border-kemenkes-700 pt-3 pb-3 border-b border-slate-200 space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-kemenkes-800">
+                      Pratinjau A4 {printOrientation === 'portrait' ? 'Portrait' : 'Landscape'}
+                    </span>
+                    <span className="text-[11px] font-mono text-slate-500">
+                      {dbdCase.noRegister}
+                    </span>
+                  </div>
+                  <h3 className="font-display text-sm font-bold text-slate-900 uppercase">
+                    {printTitle.trim() ||
+                      `Laporan Kasus Individu DBD · ${dbdCase.noRegister}`}
+                  </h3>
+                  <p className="text-xs text-slate-600">
+                    Unit: {pkmName !== '-' ? pkmName : kabName} · Minggu Epi{' '}
+                    {dbdCase.mingguEpidemiologi} ({dbdCase.tahun})
+                  </p>
+                </div>
+
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-kemenkes-700 text-white">
+                      <th className="py-2 px-3 border border-kemenkes-800 w-44">
+                        Parameter Laporan
+                      </th>
+                      <th className="py-2 px-3 border border-kemenkes-800">
+                        Keterangan Data
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 tabular-nums">
+                    <tr>
+                      <td className="py-1.5 px-3 font-semibold border border-slate-200">
+                        Nama Pasien / NIK
+                      </td>
+                      <td className="py-1.5 px-3 border border-slate-200">
+                        {dbdCase.namaPasien} ·{' '}
+                        {dbdCase.nikBelumDiketahui ||
+                        dbdCase.nik === '0000000000000000'
+                          ? 'Belum Diketahui'
+                          : dbdCase.nik}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="py-1.5 px-3 font-semibold border border-slate-200">
+                        Usia / JK
+                      </td>
+                      <td className="py-1.5 px-3 border border-slate-200">
+                        {dbdCase.umur} th (
+                        {dbdCase.kelompokUsia || getAgeGroup(dbdCase.umur)}) ·{' '}
+                        {dbdCase.jenisKelamin === 'L' ? 'Laki-laki' : 'Perempuan'}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="py-1.5 px-3 font-semibold border border-slate-200">
+                        Alamat &amp; Wilayah
+                      </td>
+                      <td className="py-1.5 px-3 border border-slate-200">
+                        {dbdCase.alamat}, {kelName}, Kec. {kecName}, {kabName}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="py-1.5 px-3 font-semibold border border-slate-200">
+                        Faskes &amp; Diagnosis
+                      </td>
+                      <td className="py-1.5 px-3 border border-slate-200">
+                        {dbdCase.faskesPerawat} · {dbdCase.diagnosis} ·{' '}
+                        {dbdCase.statusAkhir}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="py-1.5 px-3 font-semibold border border-slate-200">
+                        Laboratorium
+                      </td>
+                      <td className="py-1.5 px-3 border border-slate-200">
+                        Trombosit {formatNumberId(dbdCase.lab.trombosit)} /uL ·
+                        Ht {dbdCase.lab.hematokrit}% · NS1 {dbdCase.lab.ns1}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="py-1.5 px-3 font-semibold border border-slate-200">
+                        PE &amp; Tindak Lanjut
+                      </td>
+                      <td className="py-1.5 px-3 border border-slate-200">
+                        {dbdCase.pe.statusPe}
+                        {dbdCase.pe.statusPe === 'Sudah PE'
+                          ? ` (${formatDateId(dbdCase.pe.tanggalPe)}, ABJ ${formatDecimalId(dbdCase.pe.abj, 1)}%)`
+                          : ''}{' '}
+                        · {dbdCase.pe.tindakLanjut.join(', ') || '-'}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="py-1.5 px-3 font-semibold border border-slate-200">
+                        Status Verifikasi
+                      </td>
+                      <td className="py-1.5 px-3 border border-slate-200">
+                        {dbdCase.verificationStatus}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : (
+            <>
           {dbdCase.verificationNote && (
             <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-950 text-xs space-y-1">
               <div className="font-semibold flex items-center gap-1.5">
@@ -444,6 +626,8 @@ export function CaseDetailModal({
               </div>
             </div>
           )}
+            </>
+          )}
         </div>
 
         <div className="px-6 py-4 border-t border-kemenkes-900/10 bg-kemenkes-50/50 flex flex-wrap items-center justify-between gap-3">
@@ -453,16 +637,45 @@ export function CaseDetailModal({
             pada {formatDateId(dbdCase.tanggalLapor)}
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             {onExportPdf && (
-              <button
-                type="button"
-                onClick={() => onExportPdf(dbdCase)}
-                className="px-3.5 py-1.5 text-xs font-semibold bg-kemenkes-950 hover:bg-kemenkes-900 text-white rounded-xl transition-colors flex items-center gap-1.5"
-              >
-                <Printer className="w-3.5 h-3.5" />
-                <span>Cetak PDF</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => setShowPrintPreview((prev) => !prev)}
+                  className="px-3.5 py-1.5 text-xs font-semibold bg-emerald-800 hover:bg-emerald-900 text-white rounded-xl transition-colors flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  {showPrintPreview ? (
+                    <>
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                      <span>Kembali ke Detail</span>
+                    </>
+                  ) : (
+                    <>
+                      <Eye className="w-3.5 h-3.5" />
+                      <span>Pratinjau Cetak</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    onExportPdf(dbdCase, {
+                      title:
+                        printTitle.trim() ||
+                        `Laporan Kasus Individu DBD · ${dbdCase.noRegister}`,
+                      orientation: printOrientation,
+                    })
+                  }
+                  className="px-3.5 py-1.5 text-xs font-semibold bg-kemenkes-950 hover:bg-kemenkes-900 text-white rounded-xl transition-colors flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>
+                    Cetak PDF ({printOrientation === 'portrait' ? 'Portrait' : 'Landscape'})
+                  </span>
+                </button>
+              </>
             )}
             {canEdit && (
               <>

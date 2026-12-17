@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { onAuthStateChanged } from 'firebase/auth';
 import {
-  EmailAuthProvider,
-  onAuthStateChanged,
-  reauthenticateWithCredential,
-  updatePassword,
-} from 'firebase/auth';
-import { auth, getReadableFirestoreErrorMessage } from '../firebase';
+  auth,
+  BOOTSTRAPPED_ADMIN_EMAIL,
+  getReadableFirestoreErrorMessage,
+} from '../firebase';
 import {
+  changeFirebasePasswordForCurrentUser,
   deleteCaseFromFirestore,
   deleteKelurahanFromFirestore,
   deleteMediaFromFirestore,
@@ -373,6 +373,7 @@ export function useDbdStore() {
   const [authReady, setAuthReady] = useState(false);
   const [firebaseSession, setFirebaseSession] =
     useState<ResolvedFirebaseSession | null>(null);
+  const [hasPasswordProvider, setHasPasswordProvider] = useState<boolean>(true);
   const [casesCursor, setCasesCursor] = useState<CasesPaginationCursor | null>(null);
   const [loadingMoreCases, setLoadingMoreCases] = useState(false);
   const [cloudSynced, setCloudSynced] = useState(false);
@@ -380,6 +381,15 @@ export function useDbdStore() {
   const stateRef = useRef(state);
   stateRef.current = state;
   const seedAttemptedForUidRef = useRef<string | null>(null);
+
+  const isBootstrappedAdminSession = (session: ResolvedFirebaseSession | null): boolean => {
+    if (!session?.isAdmin) return false;
+    const email = (session.firebaseUser.email || '').trim().toLowerCase();
+    return (
+      email === BOOTSTRAPPED_ADMIN_EMAIL ||
+      email === 'super_admin@sismonev-dbd.internal'
+    );
+  };
 
   const clearSyncError = useCallback(() => {
     setSyncError(null);
@@ -477,15 +487,25 @@ export function useDbdStore() {
       if (!active) return;
       if (!fbUser) {
         setFirebaseSession(null);
+        setHasPasswordProvider(true);
         setAuthReady(true);
         seedAttemptedForUidRef.current = null;
         return;
       }
 
+      setHasPasswordProvider(
+        fbUser.providerData.some((p) => p.providerId === 'password')
+      );
+
       resolveOrBootstrapFirebaseUser(fbUser)
         .then((session) => {
           if (!active) return;
           setFirebaseSession(session);
+          setHasPasswordProvider(
+            session.firebaseUser.providerData.some(
+              (p) => p.providerId === 'password'
+            )
+          );
           setAuthReady(true);
           setSyncError(null);
 
@@ -512,13 +532,17 @@ export function useDbdStore() {
             phone: session.privateInfo.phone || '-',
           };
 
+          const dropSeedSuperAdmin = isBootstrappedAdminSession(session);
           setState((prev) => {
-            const exists = prev.accounts.some((a) => a.id === fbAccount.id);
+            const baseAccounts = dropSeedSuperAdmin
+              ? prev.accounts.filter((a) => a.id !== 'usr-super-admin')
+              : prev.accounts;
+            const exists = baseAccounts.some((a) => a.id === fbAccount.id);
             const nextAccounts = exists
-              ? prev.accounts.map((a) =>
+              ? baseAccounts.map((a) =>
                   a.id === fbAccount.id ? { ...a, ...fbAccount } : a
                 )
-              : [fbAccount, ...prev.accounts];
+              : [fbAccount, ...baseAccounts];
             return {
               ...prev,
               accounts: nextAccounts,
@@ -671,13 +695,20 @@ export function useDbdStore() {
             };
           });
 
-          // Ensure default seed accounts (including usr-super-admin) are preserved if not yet in cloud
+          const dropSeedSuperAdmin = isBootstrappedAdminSession(firebaseSession);
+          // Ensure default seed accounts are preserved if not yet in cloud
           const cloudIds = new Set(hydratedCloud.map((a) => a.id));
-          const missingDefaults = INITIAL_ACCOUNTS.filter((initAcc) => !cloudIds.has(initAcc.id));
+          const missingDefaults = INITIAL_ACCOUNTS.filter(
+            (initAcc) =>
+              !cloudIds.has(initAcc.id) &&
+              !(dropSeedSuperAdmin && initAcc.id === 'usr-super-admin')
+          );
           const allMerged = [...hydratedCloud, ...missingDefaults];
 
           const filteredCloud = allMerged.filter(
-            (a) => a.id !== firebaseSession.firebaseUser.uid
+            (a) =>
+              a.id !== firebaseSession.firebaseUser.uid &&
+              !(dropSeedSuperAdmin && a.id === 'usr-super-admin')
           );
           return {
             ...prev,
@@ -806,15 +837,22 @@ export function useDbdStore() {
 
         setSyncError(null);
         setFirebaseSession(session);
+        setHasPasswordProvider(
+          session.firebaseUser.providerData.some((p) => p.providerId === 'password')
+        );
         const fbAccount = buildAccountFromSession(session);
+        const dropSeedSuperAdmin = isBootstrappedAdminSession(session);
 
         setState((prev) => {
-          const exists = prev.accounts.some((a) => a.id === fbAccount.id);
+          const baseAccounts = dropSeedSuperAdmin
+            ? prev.accounts.filter((a) => a.id !== 'usr-super-admin')
+            : prev.accounts;
+          const exists = baseAccounts.some((a) => a.id === fbAccount.id);
           const nextAccounts = exists
-            ? prev.accounts.map((a) =>
+            ? baseAccounts.map((a) =>
                 a.id === fbAccount.id ? { ...a, ...fbAccount } : a
               )
-            : [fbAccount, ...prev.accounts];
+            : [fbAccount, ...baseAccounts];
           return {
             ...prev,
             accounts: nextAccounts,
@@ -908,15 +946,22 @@ export function useDbdStore() {
         }
         setSyncError(null);
         setFirebaseSession(session);
+        setHasPasswordProvider(
+          session.firebaseUser.providerData.some((p) => p.providerId === 'password')
+        );
         const fbAccount = buildAccountFromSession(session);
+        const dropSeedSuperAdmin = isBootstrappedAdminSession(session);
 
         setState((prev) => {
-          const exists = prev.accounts.some((a) => a.id === fbAccount.id);
+          const baseAccounts = dropSeedSuperAdmin
+            ? prev.accounts.filter((a) => a.id !== 'usr-super-admin')
+            : prev.accounts;
+          const exists = baseAccounts.some((a) => a.id === fbAccount.id);
           const nextAccounts = exists
-            ? prev.accounts.map((a) =>
+            ? baseAccounts.map((a) =>
                 a.id === fbAccount.id ? { ...a, ...fbAccount } : a
               )
-            : [fbAccount, ...prev.accounts];
+            : [fbAccount, ...baseAccounts];
           return {
             ...prev,
             accounts: nextAccounts,
@@ -1066,6 +1111,7 @@ export function useDbdStore() {
 
   const logout = useCallback(() => {
     setFirebaseSession(null);
+    setHasPasswordProvider(true);
     setSyncError(null);
     void signOutFirebase().catch(() => {
       // ignore signOut failures
@@ -1074,26 +1120,49 @@ export function useDbdStore() {
   }, []);
 
   const updateAccountProfile = useCallback(
-    (payload: {
+    async (payload: {
       name: string;
       username?: string;
       email: string;
       nip: string;
       phone: string;
-    }): { ok: boolean; error?: string } => {
+    }): Promise<{ ok: boolean; error?: string }> => {
       if (!rawUser) {
         return { ok: false, error: 'Sesi pengguna tidak ditemukan.' };
       }
       const cleanName = payload.name.trim();
       const cleanEmail = payload.email.trim().toLowerCase();
-      const cleanUsername = payload.username?.trim();
+      const cleanUsername =
+        payload.username !== undefined ? payload.username.trim() : undefined;
       if (!cleanName) {
         return { ok: false, error: 'Nama lengkap petugas wajib diisi.' };
       }
+      if (cleanUsername !== undefined) {
+        if (cleanUsername.length < 3 || cleanUsername.length > 64) {
+          return {
+            ok: false,
+            error: 'Username akun harus terdiri dari 3 hingga 64 karakter.',
+          };
+        }
+        if (!/^[a-zA-Z0-9_-]+$/.test(cleanUsername)) {
+          return {
+            ok: false,
+            error:
+              'Username hanya boleh berisi huruf, angka, garis bawah (_), atau tanda hubung (-).',
+          };
+        }
+      }
+
+      const ignoreSeedSuperAdmin = isBootstrappedAdminSession(firebaseSession);
+      const otherAccounts = stateRef.current.accounts.filter(
+        (acc) =>
+          acc.id !== rawUser.id &&
+          !(ignoreSeedSuperAdmin && acc.id === 'usr-super-admin')
+      );
+
       if (cleanEmail) {
-        const emailTaken = state.accounts.some(
-          (acc) =>
-            acc.id !== rawUser.id && acc.email.toLowerCase() === cleanEmail
+        const emailTaken = otherAccounts.some(
+          (acc) => acc.email.toLowerCase() === cleanEmail
         );
         if (emailTaken) {
           return {
@@ -1103,10 +1172,8 @@ export function useDbdStore() {
         }
       }
       if (cleanUsername) {
-        const usernameTaken = state.accounts.some(
-          (acc) =>
-            acc.id !== rawUser.id &&
-            acc.username?.toLowerCase() === cleanUsername.toLowerCase()
+        const usernameTaken = otherAccounts.some(
+          (acc) => acc.username?.toLowerCase() === cleanUsername.toLowerCase()
         );
         if (usernameTaken) {
           return {
@@ -1118,6 +1185,49 @@ export function useDbdStore() {
 
       const nextNip = payload.nip.trim() || '-';
       const nextPhone = payload.phone.trim() || '-';
+
+      if (firebaseSession) {
+        const cloudRes = await persistUserProfileToFirestore({
+          displayName: cleanName,
+          ...(cleanUsername !== undefined
+            ? { username: cleanUsername, prevUsername: rawUser.username }
+            : {}),
+          email: cleanEmail,
+          nip: nextNip,
+          phone: nextPhone,
+        });
+        if (!cloudRes.ok) {
+          return {
+            ok: false,
+            error: cloudRes.error || 'Gagal memperbarui profil ke Cloud Firestore.',
+          };
+        }
+        const isRealEmail =
+          Boolean(cleanEmail) && !cleanEmail.endsWith('@sismonev-dbd.internal');
+        setFirebaseSession((prev) =>
+          prev
+            ? {
+                ...prev,
+                profile: {
+                  ...prev.profile,
+                  displayName: cleanName,
+                  ...(cleanUsername ? { username: cleanUsername } : {}),
+                  ...(isRealEmail ? { email: cleanEmail, hasLinkedEmail: true } : {}),
+                },
+                privateInfo: {
+                  ...prev.privateInfo,
+                  ...(cleanUsername ? { username: cleanUsername } : {}),
+                  ...(cleanEmail
+                    ? { email: cleanEmail, hasLinkedEmail: isRealEmail }
+                    : {}),
+                  nip: nextNip,
+                  phone: nextPhone,
+                },
+              }
+            : prev
+        );
+      }
+
       setState((prev) => ({
         ...prev,
         accounts: prev.accounts.map((acc) =>
@@ -1133,19 +1243,9 @@ export function useDbdStore() {
             : acc
         ),
       }));
-      if (firebaseSession) {
-        runFirestoreWrite(
-          persistUserProfileToFirestore({
-            displayName: cleanName,
-            email: cleanEmail,
-            nip: nextNip,
-            phone: nextPhone,
-          })
-        );
-      }
       return { ok: true };
     },
-    [rawUser, state.accounts, firebaseSession, runFirestoreWrite]
+    [rawUser, firebaseSession]
   );
 
   const changeAccountPassword = useCallback(
@@ -1163,31 +1263,22 @@ export function useDbdStore() {
         };
       }
 
-      if (auth.currentUser && auth.currentUser.email) {
-        try {
-          const cred = EmailAuthProvider.credential(
-            auth.currentUser.email,
-            payload.currentPassword
-          );
-          await reauthenticateWithCredential(auth.currentUser, cred);
-          await updatePassword(auth.currentUser, payload.newPassword);
-          return { ok: true };
-        } catch (err: any) {
-          if (
-            err?.code === 'auth/wrong-password' ||
-            err?.code === 'auth/invalid-credential'
-          ) {
-            return {
-              ok: false,
-              error: 'Kata sandi saat ini tidak sesuai.',
-            };
-          }
-          return {
-            ok: false,
-            error:
-              err?.message || 'Gagal memperbarui kata sandi di Firebase Auth.',
-          };
-        }
+      if (auth.currentUser) {
+        const res = await changeFirebasePasswordForCurrentUser({
+          currentPassword: payload.currentPassword,
+          newPassword: payload.newPassword,
+        });
+        if (!res.ok) return res;
+        setHasPasswordProvider(true);
+        setState((prev) => ({
+          ...prev,
+          accounts: prev.accounts.map((acc) =>
+            acc.id === rawUser.id
+              ? { ...acc, password: payload.newPassword }
+              : acc
+          ),
+        }));
+        return { ok: true };
       }
 
       if (rawUser.password && payload.currentPassword !== rawUser.password) {
@@ -2379,7 +2470,7 @@ export function useDbdStore() {
   );
 
   const updateOfficerAccount = useCallback(
-    (
+    async (
       accountId: string,
       payload: {
         name: string;
@@ -2392,7 +2483,7 @@ export function useDbdStore() {
         nip: string;
         phone: string;
       }
-    ): { ok: boolean; error?: string } => {
+    ): Promise<{ ok: boolean; error?: string }> => {
       if (!currentUser || currentUser.role !== 'dinkes') {
         return { ok: false, error: 'Hanya Dinkes yang dapat mengubah akun petugas.' };
       }
@@ -2402,21 +2493,50 @@ export function useDbdStore() {
       }
       const cleanName = payload.name.trim();
       const cleanEmail = payload.email.trim().toLowerCase();
-      const cleanUsername = payload.username?.trim();
+      const cleanUsername =
+        payload.username !== undefined ? payload.username.trim() : undefined;
       if (!cleanName || !cleanEmail) {
         return { ok: false, error: 'Nama petugas dan email login wajib diisi.' };
       }
-      const emailExists = stateRef.current.accounts.some(
-        (a) => a.id !== accountId && a.email.toLowerCase() === cleanEmail
+      if (cleanUsername !== undefined) {
+        if (cleanUsername.length < 3 || cleanUsername.length > 64) {
+          return {
+            ok: false,
+            error: 'Username login harus terdiri dari 3 hingga 64 karakter.',
+          };
+        }
+        if (!/^[a-zA-Z0-9_-]+$/.test(cleanUsername)) {
+          return {
+            ok: false,
+            error:
+              'Username hanya boleh berisi huruf, angka, garis bawah (_), atau tanda hubung (-).',
+          };
+        }
+      }
+      const nextPassword = payload.password?.trim() || '';
+      if (nextPassword && nextPassword.length < 6) {
+        return {
+          ok: false,
+          error: 'Kata sandi baru minimal harus 6 karakter.',
+        };
+      }
+
+      const ignoreSeedSuperAdmin = isBootstrappedAdminSession(firebaseSession);
+      const otherAccounts = stateRef.current.accounts.filter(
+        (a) =>
+          a.id !== accountId &&
+          !(ignoreSeedSuperAdmin && a.id === 'usr-super-admin')
+      );
+
+      const emailExists = otherAccounts.some(
+        (a) => a.email.toLowerCase() === cleanEmail
       );
       if (emailExists) {
         return { ok: false, error: 'Email tersebut sudah terdaftar pada akun lain.' };
       }
       if (cleanUsername) {
-        const userExists = stateRef.current.accounts.some(
-          (a) =>
-            a.id !== accountId &&
-            a.username?.toLowerCase() === cleanUsername.toLowerCase()
+        const userExists = otherAccounts.some(
+          (a) => a.username?.toLowerCase() === cleanUsername.toLowerCase()
         );
         if (userExists) {
           return {
@@ -2439,30 +2559,98 @@ export function useDbdStore() {
         return { ok: false, error: 'Pilih unit Rumah Sakit untuk akun Rumah Sakit.' };
       }
 
+      const nextUnitName = isFacilityRole
+        ? selectedFacility!.name
+        : payload.unitName?.trim() || 'Dinas Kesehatan Kabupaten Garut';
+      const nextNip = payload.nip.trim() || '-';
+      const nextPhone = payload.phone.trim() || '-';
+      const isEditingSelfFirebaseAccount =
+        Boolean(firebaseSession) && accountId === firebaseSession?.firebaseUser.uid;
+
+      if (isEditingSelfFirebaseAccount && firebaseSession) {
+        const profRes = await persistUserProfileToFirestore({
+          displayName: cleanName,
+          ...(cleanUsername !== undefined
+            ? { username: cleanUsername, prevUsername: existing.username }
+            : {}),
+          unitName: nextUnitName,
+          email: cleanEmail,
+          nip: nextNip,
+          phone: nextPhone,
+        });
+        if (!profRes.ok) {
+          return {
+            ok: false,
+            error:
+              profRes.error ||
+              'Gagal memperbarui data akun administrator ke Cloud Firestore.',
+          };
+        }
+
+        if (nextPassword) {
+          const pwRes = await changeFirebasePasswordForCurrentUser({
+            currentPassword: '',
+            newPassword: nextPassword,
+            skipCurrentPasswordIfUnset: true,
+          });
+          if (!pwRes.ok) {
+            return {
+              ok: false,
+              error:
+                pwRes.error ||
+                'Data profil tersimpan, tetapi gagal memperbarui kata sandi Firebase Auth.',
+            };
+          }
+          setHasPasswordProvider(true);
+        }
+
+        const isRealEmail = !cleanEmail.endsWith('@sismonev-dbd.internal');
+        setFirebaseSession((prev) =>
+          prev
+            ? {
+                ...prev,
+                profile: {
+                  ...prev.profile,
+                  displayName: cleanName,
+                  unitName: nextUnitName,
+                  ...(cleanUsername ? { username: cleanUsername } : {}),
+                  ...(isRealEmail ? { email: cleanEmail, hasLinkedEmail: true } : {}),
+                },
+                privateInfo: {
+                  ...prev.privateInfo,
+                  ...(cleanUsername ? { username: cleanUsername } : {}),
+                  email: cleanEmail,
+                  hasLinkedEmail: isRealEmail,
+                  nip: nextNip,
+                  phone: nextPhone,
+                },
+              }
+            : prev
+        );
+      }
+
       const updated: UserAccount = {
         ...existing,
         name: cleanName,
-        username: cleanUsername || undefined,
+        username: cleanUsername || existing.username,
         email: cleanEmail,
-        password: payload.password?.trim() ? payload.password : existing.password,
+        password: nextPassword ? nextPassword : existing.password,
         role: payload.role,
-        unitName: isFacilityRole
-          ? selectedFacility!.name
-          : payload.unitName?.trim() || 'Dinas Kesehatan Kabupaten Garut',
+        unitName: nextUnitName,
         puskesmasId: isFacilityRole ? selectedFacility!.id : undefined,
         kecamatanId: isFacilityRole ? selectedFacility!.kecamatanId : undefined,
         kabupatenKotaId: isFacilityRole
           ? selectedFacility!.kabupatenKotaId
           : existing.kabupatenKotaId,
-        nip: payload.nip.trim() || '-',
-        phone: payload.phone.trim() || '-',
+        nip: nextNip,
+        phone: nextPhone,
       };
 
       setState((prev) => ({
         ...prev,
         accounts: prev.accounts.map((a) => (a.id === accountId ? updated : a)),
       }));
-      if (firebaseSession?.isAdmin) {
+      if (firebaseSession?.isAdmin && !isEditingSelfFirebaseAccount) {
         runFirestoreWrite(
           persistOfficerAccountAndInviteToFirestore(updated, existing.email, false)
         );
@@ -3243,6 +3431,7 @@ export function useDbdStore() {
     firebaseConnected: Boolean(firebaseSession),
     isFirebaseAdmin: Boolean(firebaseSession?.isAdmin),
     firebaseAuthEmail: firebaseSession?.firebaseUser.email || null,
+    hasPasswordProvider,
     hasLinkedEmail: Boolean(
       firebaseSession?.privateInfo.hasLinkedEmail ||
         firebaseSession?.profile.hasLinkedEmail ||

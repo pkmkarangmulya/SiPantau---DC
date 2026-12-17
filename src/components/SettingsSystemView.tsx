@@ -692,7 +692,7 @@ export function SettingsSystemView({
                     style={{ color: previewThemeObj.scale['300'] }}
                     className="w-4 h-4"
                   />
-                  <span>SIPANTAU-DC</span>
+                  <span>SIPANTAU-DCM</span>
                 </div>
                 <div
                   style={{
@@ -971,7 +971,7 @@ export function SettingsSystemView({
                     }}
                     className="text-kemenkes-950"
                   >
-                    Form &amp; Tabel Klinis SIPANTAU-DC / e-Pus
+                    Form &amp; Tabel Klinis SIPANTAU-DCM / e-Pus
                   </div>
                   <div className="text-[0.8em] text-slate-500">
                     Contoh tampilan input form modal dan daftar kasus pasien
@@ -1209,7 +1209,7 @@ export function SettingsSystemView({
                         style={{ fontFamily: font.displayFont }}
                         className="text-sm font-bold text-kemenkes-900"
                       >
-                        Aa Bb Cc · SIPANTAU-DC 2026
+                        Aa Bb Cc · SIPANTAU-DCM 2026
                       </div>
                       <div className="text-[11px] text-slate-600 mt-0.5">
                         NIK · Tanggal Lahir · Rekapitulasi Garut
@@ -1440,7 +1440,7 @@ export function SettingsSystemView({
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Nama Brand Header Beranda (SIPANTAU-DC)
+                      Nama Brand Header Beranda (SIPANTAU-DCM)
                     </label>
                     <input
                       type="text"
@@ -1456,7 +1456,7 @@ export function SettingsSystemView({
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Teks Tombol Pusat Lingkaran Radial (SIPANTAU-DC)
+                      Teks Tombol Pusat Lingkaran Radial (SIPANTAU-DCM)
                     </label>
                     <input
                       type="text"
@@ -1797,7 +1797,7 @@ export function SettingsSystemView({
                     </div>
                   </div>
 
-                  {/* PENANDA KHUSUS 1: SETTING LOGO BRAND (SAMPING KIRI SIPANTAU-DC) */}
+                  {/* PENANDA KHUSUS 1: SETTING LOGO BRAND (SAMPING KIRI SIPANTAU-DCM) */}
                   <div className="glass-panel rounded-2xl p-6 space-y-5 border-2 border-kemenkes-300">
                     <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-kemenkes-200">
                       <div className="flex items-center gap-2.5">
@@ -2399,7 +2399,7 @@ export function SettingsSystemView({
               <div className="glass-panel rounded-2xl p-6 space-y-4">
                 <div className="max-w-md">
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Teks Tombol Pusat Lingkaran Radial (SIPANTAU-DC)
+                    Teks Tombol Pusat Lingkaran Radial (SIPANTAU-DCM)
                   </label>
                   <input
                     type="text"

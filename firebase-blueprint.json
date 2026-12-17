@@ -1102,6 +1102,11 @@
           "minLength": 1,
           "maxLength": 80
         },
+        "authEmail": {
+          "type": "string",
+          "maxLength": 160,
+          "pattern": "^[a-z0-9_\\-]+@sismonev-dbd\\.internal$"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"

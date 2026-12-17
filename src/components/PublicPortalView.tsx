@@ -450,7 +450,7 @@ export function PublicPortalView({
                   </g>
                 </svg>
 
-                {/* Active Center Shield Toggle Button (SIPANTAU-DC) */}
+                {/* Active Center Shield Toggle Button (SIPANTAU-DCM) */}
                 <button
                   type="button"
                   onClick={() => setRadialOpen((prev) => !prev)}

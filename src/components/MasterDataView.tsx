@@ -1,17 +1,28 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Building2,
+  CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Cloud,
+  CloudOff,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Mail,
   MapPin,
   Pencil,
   Plus,
+  RefreshCw,
   RotateCcw,
+  Save,
   Search,
   Shield,
+  ShieldCheck,
   Stethoscope,
   Trash2,
+  UserCog,
   UserPlus,
   Users,
   X,
@@ -32,6 +43,31 @@ import { DEFAULT_DINKES_PAGE_SETTINGS } from '../utils/themeRegistry';
 interface MasterDataViewProps {
   activeSubMenu: MasterSubMenu;
   currentAccountId?: string;
+  currentUser?: UserAccount | null;
+  rawAccount?: UserAccount | null;
+  firebaseConnected?: boolean;
+  isFirebaseAdmin?: boolean;
+  firebaseAuthEmail?: string | null;
+  cloudSynced?: boolean;
+  syncError?: string | null;
+  hasLinkedEmail?: boolean;
+  hasPasswordProvider?: boolean;
+  onConnectGoogleAdmin?: () => Promise<{ ok: boolean; error?: string }>;
+  onRetryCloudSync?: () => Promise<void> | void;
+  onLinkEmail?: (
+    email: string
+  ) => Promise<{ ok: boolean; message?: string; error?: string }>;
+  onUpdateOwnAccountProfile?: (payload: {
+    name: string;
+    username?: string;
+    email: string;
+    nip: string;
+    phone: string;
+  }) => Promise<{ ok: boolean; error?: string }> | { ok: boolean; error?: string };
+  onChangeOwnPassword?: (payload: {
+    currentPassword: string;
+    newPassword: string;
+  }) => Promise<{ ok: boolean; error?: string }> | { ok: boolean; error?: string };
   accounts: UserAccount[];
   kabupatenKotaList: KabupatenKota[];
   kecamatanList: Kecamatan[];
@@ -82,7 +118,7 @@ interface MasterDataViewProps {
       nip: string;
       phone: string;
     }
-  ) => { ok: boolean; error?: string };
+  ) => Promise<{ ok: boolean; error?: string }> | { ok: boolean; error?: string };
   onDeleteAccounts: (
     accountIds: string[]
   ) => { ok: boolean; deletedCount: number; error?: string };
@@ -90,12 +126,27 @@ interface MasterDataViewProps {
 }
 
 type WilayahTab = 'garut_doc' | 'kabupaten' | 'kecamatan' | 'kelurahan';
+type AccountPageTab = 'self' | UserRole;
 
 const ACCOUNT_ROWS_PER_PAGE = 25;
 
 export function MasterDataView({
   activeSubMenu,
   currentAccountId,
+  currentUser,
+  rawAccount,
+  firebaseConnected = false,
+  isFirebaseAdmin = false,
+  firebaseAuthEmail = null,
+  cloudSynced = false,
+  syncError = null,
+  hasLinkedEmail = false,
+  hasPasswordProvider = true,
+  onConnectGoogleAdmin,
+  onRetryCloudSync,
+  onLinkEmail,
+  onUpdateOwnAccountProfile,
+  onChangeOwnPassword,
   accounts,
   kabupatenKotaList,
   kecamatanList,
@@ -175,7 +226,62 @@ export function MasterDataView({
   const [confirmDeleteKelId, setConfirmDeleteKelId] = useState<string | null>(null);
 
   // Data Akun state
-  const [activeAccountPage, setActiveAccountPage] = useState<UserRole>('dinkes');
+  const [activeAccountPage, setActiveAccountPage] = useState<AccountPageTab>('dinkes');
+  const ownAccount = useMemo(
+    () =>
+      rawAccount ??
+      currentUser ??
+      accounts.find((a) => a.id === currentAccountId) ??
+      null,
+    [rawAccount, currentUser, accounts, currentAccountId]
+  );
+
+  // Cloud Sync, Penautan Email & Profil Akun Aktif state
+  const [linkEmailInput, setLinkEmailInput] = useState(ownAccount?.email || '');
+  const [linkLoading, setLinkLoading] = useState(false);
+  const [googleAuthLoading, setGoogleAuthLoading] = useState(false);
+  const [retrySyncLoading, setRetrySyncLoading] = useState(false);
+  const [linkMsg, setLinkMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(
+    null
+  );
+
+  const [ownName, setOwnName] = useState(ownAccount?.name || '');
+  const [ownUsername, setOwnUsername] = useState(ownAccount?.username || '');
+  const [ownEmail, setOwnEmail] = useState(ownAccount?.email || '');
+  const [ownNip, setOwnNip] = useState(ownAccount?.nip || '-');
+  const [ownPhone, setOwnPhone] = useState(ownAccount?.phone || '-');
+  const [ownAccLoading, setOwnAccLoading] = useState(false);
+  const [ownAccMsg, setOwnAccMsg] = useState<{
+    type: 'ok' | 'err';
+    text: string;
+  } | null>(null);
+
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPw, setShowPw] = useState(false);
+  const [pwLoading, setPwLoading] = useState(false);
+  const [pwMsg, setPwMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(
+    null
+  );
+
+  useEffect(() => {
+    if (!ownAccount) return;
+    setOwnName(ownAccount.name || '');
+    setOwnUsername(ownAccount.username || '');
+    setOwnEmail(ownAccount.email || '');
+    setLinkEmailInput(ownAccount.email || '');
+    setOwnNip(ownAccount.nip || '-');
+    setOwnPhone(ownAccount.phone || '-');
+  }, [
+    ownAccount?.id,
+    ownAccount?.name,
+    ownAccount?.username,
+    ownAccount?.email,
+    ownAccount?.nip,
+    ownAccount?.phone,
+  ]);
+
   const [accountPageByRole, setAccountPageByRole] = useState<Record<UserRole, number>>({
     dinkes: 1,
     puskesmas: 1,
@@ -188,7 +294,7 @@ export function MasterDataView({
   const [newName, setNewName] = useState('');
   const [newUsername, setNewUsername] = useState('');
   const [newEmail, setNewEmail] = useState('');
-  const [newPassword, setNewPassword] = useState('Puskesmas2026');
+  const [newPasswordDraft, setNewPasswordDraft] = useState('Puskesmas2026');
   const [newNip, setNewNip] = useState('');
   const [newPhone, setNewPhone] = useState('');
   const [newPkmId, setNewPkmId] = useState(puskesmasList[0]?.id || '');
@@ -212,7 +318,7 @@ export function MasterDataView({
     setNewPkmId(
       role === 'rumah_sakit' ? rsOnlyList[0]?.id || '' : pkmOnlyList[0]?.id || ''
     );
-    setNewPassword(
+    setNewPasswordDraft(
       role === 'rumah_sakit'
         ? 'RumahSakit2026'
         : role === 'puskesmas'
@@ -253,6 +359,7 @@ export function MasterDataView({
     phone: '',
   });
   const [editAccountErr, setEditAccountErr] = useState<string | null>(null);
+  const [editAccountSaving, setEditAccountSaving] = useState(false);
 
   const kabMap = useMemo(
     () => new Map(kabupatenKotaList.map((k) => [k.id, k])),
@@ -349,7 +456,7 @@ export function MasterDataView({
         name: newName.trim(),
         username: newUsername.trim() || undefined,
         email: newEmail.trim(),
-        password: newPassword,
+        password: newPasswordDraft,
         role: newRole,
         unitName: pkm.name,
         puskesmasId: pkm.id,
@@ -381,7 +488,7 @@ export function MasterDataView({
       name: newName.trim(),
       username: newUsername.trim() || undefined,
       email: newEmail.trim(),
-      password: newPassword,
+      password: newPasswordDraft,
       role: 'dinkes',
       unitName: cleanUnit,
       kabupatenKotaId: kabupatenKotaList[0]?.id,
@@ -405,6 +512,97 @@ export function MasterDataView({
     }
   };
 
+  const handleLinkEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onLinkEmail) return;
+    setLinkMsg(null);
+    setLinkLoading(true);
+    try {
+      const res = await onLinkEmail(linkEmailInput);
+      if (res.ok) {
+        setOwnEmail(linkEmailInput.trim().toLowerCase());
+        setLinkMsg({
+          type: 'ok',
+          text:
+            res.message ||
+            'Alamat email berhasil ditautkan ke profil Cloud Firestore.',
+        });
+      } else {
+        setLinkMsg({
+          type: 'err',
+          text: res.error || 'Gagal menautkan alamat email.',
+        });
+      }
+    } finally {
+      setLinkLoading(false);
+    }
+  };
+
+  const handleSaveOwnAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onUpdateOwnAccountProfile) return;
+    setOwnAccMsg(null);
+    setOwnAccLoading(true);
+    try {
+      const res = await onUpdateOwnAccountProfile({
+        name: ownName,
+        username: ownUsername,
+        email: ownEmail,
+        nip: ownNip,
+        phone: ownPhone,
+      });
+      if (res.ok) {
+        setOwnAccMsg({
+          type: 'ok',
+          text: 'Profil akun administrator berhasil diperbarui.',
+        });
+      } else {
+        setOwnAccMsg({
+          type: 'err',
+          text: res.error || 'Gagal memperbarui profil akun.',
+        });
+      }
+    } finally {
+      setOwnAccLoading(false);
+    }
+  };
+
+  const handleChangeOwnPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onChangeOwnPassword) return;
+    setPwMsg(null);
+    if (newPassword !== confirmPassword) {
+      setPwMsg({
+        type: 'err',
+        text: 'Konfirmasi kata sandi baru tidak cocok.',
+      });
+      return;
+    }
+    setPwLoading(true);
+    try {
+      const res = await onChangeOwnPassword({
+        currentPassword,
+        newPassword,
+      });
+      if (res.ok) {
+        setCurrentPassword('');
+        setNewPassword('');
+        setConfirmPassword('');
+        setPwMsg({
+          type: 'ok',
+          text: 'Kata sandi akun berhasil diperbarui.',
+        });
+      } else {
+        setPwMsg({
+          type: 'err',
+          text: res.error || 'Gagal memperbarui kata sandi.',
+        });
+      }
+    } finally {
+      setPwLoading(false);
+    }
+  };
+
   const openEditAccountModal = (acc: UserAccount) => {
     setEditAccountErr(null);
     setConfirmDeleteAccId(null);
@@ -422,30 +620,35 @@ export function MasterDataView({
     });
   };
 
-  const handleSaveEditAccount = (e: React.FormEvent) => {
+  const handleSaveEditAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingAccount) return;
     setEditAccountErr(null);
-    const res = onUpdateAccount(editingAccount.id, {
-      name: editDraft.name,
-      username: editDraft.username,
-      email: editDraft.email,
-      password: editDraft.password,
-      role: editDraft.role,
-      unitName: editDraft.unitName,
-      puskesmasId: editDraft.puskesmasId,
-      nip: editDraft.nip,
-      phone: editDraft.phone,
-    });
-    if (res.ok) {
-      setEditingAccount(null);
-      setActiveAccountPage(editDraft.role);
-      setAccountMsg({
-        type: 'ok',
-        text: `Akun "${editDraft.name.trim()}" berhasil diperbarui.`,
+    setEditAccountSaving(true);
+    try {
+      const res = await onUpdateAccount(editingAccount.id, {
+        name: editDraft.name,
+        username: editDraft.username,
+        email: editDraft.email,
+        password: editDraft.password,
+        role: editDraft.role,
+        unitName: editDraft.unitName,
+        puskesmasId: editDraft.puskesmasId,
+        nip: editDraft.nip,
+        phone: editDraft.phone,
       });
-    } else {
-      setEditAccountErr(res.error || 'Gagal memperbarui akun.');
+      if (res.ok) {
+        setEditingAccount(null);
+        setActiveAccountPage(editDraft.role);
+        setAccountMsg({
+          type: 'ok',
+          text: `Akun "${editDraft.name.trim()}" berhasil diperbarui.`,
+        });
+      } else {
+        setEditAccountErr(res.error || 'Gagal memperbarui akun.');
+      }
+    } finally {
+      setEditAccountSaving(false);
     }
   };
 
@@ -961,11 +1164,7 @@ export function MasterDataView({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl font-bold text-kemenkes-950 tracking-tight">
-            {activeSubMenu === 'wilayah'
-              ? 'Master Wilayah'
-              : activeSubMenu === 'akun'
-                ? 'Data Akun'
-                : 'Profil Dinkes'}
+            {activeSubMenu === 'wilayah' ? 'Master Wilayah' : 'Data Akun'}
           </h1>
         </div>
 
@@ -995,18 +1194,6 @@ export function MasterDataView({
               >
                 <Users className="w-3.5 h-3.5" />
                 <span>Data Akun</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onChangeSubMenu('profil_dinkes')}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap ${
-                  activeSubMenu === 'profil_dinkes'
-                    ? 'bg-white text-kemenkes-950 shadow-xs'
-                    : 'text-slate-600 hover:text-kemenkes-900'
-                }`}
-              >
-                <Shield className="w-3.5 h-3.5" />
-                <span>Profil Dinkes</span>
               </button>
             </div>
           )}
@@ -2210,16 +2397,267 @@ export function MasterDataView({
       )}
 
       {/* =================================================================== */}
-      {/* SUB-MENU 2: DATA AKUN (NAVIGASI PAGE SIDE PER KATEGORI AKUN)        */}
+      {/* SUB-MENU 2: DATA AKUN (CLOUD SYNC, PENAUTAN EMAIL & KELOLA AKUN)    */}
       {/* =================================================================== */}
       {activeSubMenu === 'akun' && (
         <div className="space-y-6">
+          {/* Status Sinkronisasi Cloud Firestore & Penautan Email Akun */}
+          {ownAccount && (
+            <section className="glass-panel rounded-2xl p-6 space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-11 h-11 rounded-xl bg-kemenkes-50 border border-kemenkes-200 flex items-center justify-center text-kemenkes-700 shrink-0">
+                    <ShieldCheck className="w-6 h-6" />
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="font-display text-base sm:text-lg font-bold text-kemenkes-950 truncate">
+                      Sinkronisasi Cloud Firestore &amp; Penautan Email Akun
+                    </h2>
+                    <p className="text-xs text-slate-600 mt-0.5 truncate">
+                      {ownAccount.unitName} · Username:{' '}
+                      <span className="font-mono font-semibold text-kemenkes-900">
+                        {ownAccount.username || '-'}
+                      </span>{' '}
+                      · Auth:{' '}
+                      <span className="font-mono text-slate-700">
+                        {firebaseAuthEmail || 'Lokal'}
+                      </span>
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-4 text-xs">
+                  <div
+                    className={`flex items-center gap-1.5 font-semibold ${
+                      firebaseConnected
+                        ? isFirebaseAdmin
+                          ? 'text-emerald-700'
+                          : 'text-amber-800'
+                        : 'text-amber-800'
+                    }`}
+                  >
+                    {firebaseConnected ? (
+                      <Cloud className="w-4 h-4 shrink-0" />
+                    ) : (
+                      <CloudOff className="w-4 h-4 shrink-0" />
+                    )}
+                    <span>
+                      {firebaseConnected
+                        ? isFirebaseAdmin
+                          ? cloudSynced
+                            ? 'Admin Cloud Tersinkron'
+                            : 'Admin Cloud Aktif'
+                          : 'Auth Aktif (Non-Admin Cloud)'
+                        : 'Mode Lokal'}
+                    </span>
+                  </div>
+
+                  <span className="text-slate-300" aria-hidden="true">
+                    ·
+                  </span>
+
+                  <div
+                    className={`flex items-center gap-1.5 font-semibold ${
+                      hasLinkedEmail && ownAccount.email
+                        ? 'text-kemenkes-900'
+                        : 'text-slate-600'
+                    }`}
+                  >
+                    <Mail className="w-4 h-4 shrink-0 text-kemenkes-700" />
+                    <span>
+                      {hasLinkedEmail && ownAccount.email
+                        ? `Email Tertaut: ${ownAccount.email}`
+                        : 'Belum Menautkan Email'}
+                    </span>
+                  </div>
+
+                  {onRetryCloudSync && firebaseConnected && (
+                    <button
+                      type="button"
+                      disabled={retrySyncLoading}
+                      onClick={() => {
+                        setRetrySyncLoading(true);
+                        void Promise.resolve(onRetryCloudSync()).finally(() =>
+                          setRetrySyncLoading(false)
+                        );
+                      }}
+                      className="px-3 py-1.5 rounded-xl border border-kemenkes-200 bg-kemenkes-50 hover:bg-kemenkes-100 text-kemenkes-800 text-xs font-semibold transition-colors flex items-center gap-1.5 disabled:opacity-50"
+                    >
+                      <RefreshCw
+                        className={`w-3.5 h-3.5 ${
+                          retrySyncLoading ? 'animate-spin' : ''
+                        }`}
+                      />
+                      <span>
+                        {retrySyncLoading ? 'Menyinkronkan...' : 'Sinkronkan Ulang'}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {syncError && (
+                <div
+                  role="alert"
+                  className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800 font-medium"
+                >
+                  {syncError}
+                </div>
+              )}
+
+              {firebaseConnected && !isFirebaseAdmin && (
+                <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-950 text-xs flex flex-wrap items-center justify-between gap-3">
+                  <div className="space-y-1 max-w-2xl">
+                    <p className="font-bold">
+                      Kredensial Firebase Auth Saat Ini Belum Memiliki Otoritas Admin Cloud
+                    </p>
+                    <p className="leading-relaxed text-amber-900">
+                      Akun yang login saat ini ({firebaseAuthEmail || ownAccount.username}) hanya menyimpan email tautan di dokumen profil Firestore (<code className="font-mono">users/{ownAccount.id}</code>). Untuk seeding database &amp; hak kelola penuh Admin Cloud Firestore, masuk dengan username <strong>Super_Admin</strong> atau tombol Google Admin (<span className="font-mono">rizkinurul71@gmail.com</span>).
+                    </p>
+                  </div>
+                  {onConnectGoogleAdmin && (
+                    <button
+                      type="button"
+                      disabled={googleAuthLoading}
+                      onClick={() => {
+                        setGoogleAuthLoading(true);
+                        setLinkMsg(null);
+                        void onConnectGoogleAdmin()
+                          .then((res) => {
+                            if (!res.ok && res.error) {
+                              setLinkMsg({ type: 'err', text: res.error });
+                            }
+                          })
+                          .finally(() => setGoogleAuthLoading(false));
+                      }}
+                      className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-semibold transition-colors shrink-0 disabled:opacity-50"
+                    >
+                      {googleAuthLoading ? 'Menghubungkan...' : 'Masuk Google Admin'}
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Form Penautan Email Akun ke Cloud Firestore */}
+              {onLinkEmail && (
+                <form
+                  onSubmit={(e) => void handleLinkEmail(e)}
+                  className="pt-4 border-t border-kemenkes-900/10 space-y-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-bold text-kemenkes-950">
+                        Tambahkan / Perbarui Alamat Email Akun
+                      </h3>
+                      <p className="text-xs text-slate-600">
+                        Tautkan alamat email aktif ke akun Anda di Cloud Firestore tanpa mengubah login username Anda.
+                      </p>
+                    </div>
+                    {hasLinkedEmail && ownAccount.email && (
+                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>Email Aktif</span>
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-col sm:flex-row gap-2.5">
+                    <input
+                      type="email"
+                      required
+                      value={linkEmailInput}
+                      onChange={(e) => setLinkEmailInput(e.target.value)}
+                      placeholder="nama.petugas@dinkes.garutkab.go.id"
+                      className="flex-1 px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-kemenkes-600"
+                    />
+                    <button
+                      type="submit"
+                      disabled={linkLoading || !firebaseConnected}
+                      className="px-4 py-2 bg-kemenkes-700 hover:bg-kemenkes-800 text-white text-xs font-semibold rounded-xl transition-colors flex items-center justify-center gap-1.5 shrink-0 disabled:opacity-50"
+                    >
+                      <Mail className="w-3.5 h-3.5" />
+                      <span>
+                        {linkLoading
+                          ? 'Menyimpan...'
+                          : hasLinkedEmail
+                            ? 'Perbarui Email Tertaut'
+                            : 'Tautkan Email'}
+                      </span>
+                    </button>
+                  </div>
+                  {!firebaseConnected && (
+                    <p className="text-[11px] text-amber-800">
+                      Masuk ke Firebase Auth terlebih dahulu agar penautan email tersimpan di Cloud Firestore.
+                    </p>
+                  )}
+                  {linkMsg && (
+                    <div
+                      role="status"
+                      className={`p-2.5 rounded-lg text-xs font-medium ${
+                        linkMsg.type === 'ok'
+                          ? 'bg-emerald-50 border border-emerald-200 text-emerald-800'
+                          : 'bg-red-50 border border-red-200 text-red-700'
+                      }`}
+                    >
+                      {linkMsg.text}
+                    </div>
+                  )}
+                </form>
+              )}
+            </section>
+          )}
+
           {/* Horizontal Page-Side Navigation Bar */}
           <nav
             aria-label="Navigasi Halaman Data Akun"
             className="glass-panel rounded-2xl p-2 relative z-30"
           >
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+              {onUpdateOwnAccountProfile && ownAccount && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveAccountPage('self');
+                    setConfirmBulkTarget(null);
+                    setConfirmDeleteAccId(null);
+                  }}
+                  className={`flex items-center gap-3 px-4 py-3 rounded-xl text-left transition-all border ${
+                    activeAccountPage === 'self'
+                      ? 'bg-kemenkes-700 text-white border-kemenkes-800 shadow-sm'
+                      : 'bg-white/70 hover:bg-kemenkes-50/90 text-kemenkes-950 border-kemenkes-900/10'
+                  }`}
+                >
+                  <div
+                    className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                      activeAccountPage === 'self'
+                        ? 'bg-white/15 text-white border border-white/25'
+                        : 'bg-kemenkes-50 text-kemenkes-700 border border-kemenkes-200'
+                    }`}
+                  >
+                    <UserCog className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div
+                      className={`font-display text-sm font-bold leading-snug truncate ${
+                        activeAccountPage === 'self'
+                          ? 'text-white'
+                          : 'text-kemenkes-950'
+                      }`}
+                    >
+                      Akun Saya &amp; Sandi
+                    </div>
+                    <div
+                      className={`text-[11px] truncate mt-0.5 font-mono ${
+                        activeAccountPage === 'self'
+                          ? 'text-kemenkes-100'
+                          : 'text-slate-500'
+                      }`}
+                    >
+                      {ownAccount.username || ownAccount.email}
+                    </div>
+                  </div>
+                </button>
+              )}
+
               {(
                 [
                   {
@@ -2307,69 +2745,312 @@ export function MasterDataView({
             </div>
           </nav>
 
-          {/* Search Bar & Feedback Banner */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="relative w-full sm:w-80">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={accSearch}
-                onChange={(e) => {
-                  setAccSearch(e.target.value);
-                  setAccountPageByRole({ dinkes: 1, puskesmas: 1, rumah_sakit: 1 });
-                }}
-                placeholder="Cari username, nama petugas, email, unit..."
-                className="w-full pl-8 pr-3 py-2 text-xs bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-kemenkes-600 shadow-xs"
-              />
-            </div>
+          {/* Page Side 0: Profil Akun Aktif & Ubah Kata Sandi */}
+          {activeAccountPage === 'self' && ownAccount && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+              {/* Profil Administrator / Akun Aktif */}
+              <section className="glass-panel rounded-2xl p-6 space-y-4">
+                <div className="flex items-center justify-between gap-3 pb-3 border-b border-kemenkes-900/10">
+                  <div className="flex items-center gap-3">
+                    <div className="w-9 h-9 rounded-xl bg-kemenkes-50 border border-kemenkes-200 flex items-center justify-center text-kemenkes-700">
+                      <UserCog className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h3 className="font-display text-base font-bold text-kemenkes-950">
+                        Profil Akun Saya ({ownAccount.username || ownAccount.role})
+                      </h3>
+                      <p className="text-xs text-slate-600">
+                        Ubah nama lengkap, username login, email, NIP, dan kontak aktif Anda
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="submit"
+                    form="own-account-profile-form"
+                    disabled={ownAccLoading}
+                    className="px-3.5 py-2 bg-kemenkes-700 hover:bg-kemenkes-800 text-white text-xs font-semibold rounded-xl flex items-center gap-1.5 disabled:opacity-60"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>{ownAccLoading ? 'Menyimpan...' : 'Simpan'}</span>
+                  </button>
+                </div>
 
-            {accountMsg && (
-              <div
-                className={`px-3.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2 ${
-                  accountMsg.type === 'ok'
-                    ? 'bg-kemenkes-50 border border-kemenkes-200 text-kemenkes-900'
-                    : 'bg-red-50 border border-red-200 text-red-700'
-                }`}
-              >
-                <span>{accountMsg.text}</span>
-                <button
-                  type="button"
-                  onClick={() => setAccountMsg(null)}
-                  className="text-slate-500 hover:text-slate-800"
+                <form
+                  id="own-account-profile-form"
+                  onSubmit={(e) => void handleSaveOwnAccount(e)}
+                  className="space-y-3.5"
                 >
-                  <X className="w-3.5 h-3.5" />
-                </button>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Nama Lengkap <span className="text-red-600">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={ownName}
+                      onChange={(e) => setOwnName(e.target.value)}
+                      className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-kemenkes-600"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Username Akun <span className="text-red-600">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        minLength={3}
+                        maxLength={64}
+                        value={ownUsername}
+                        onChange={(e) => setOwnUsername(e.target.value)}
+                        placeholder="Contoh: Super_Admin"
+                        className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-kemenkes-600"
+                      />
+                      <p className="mt-1 text-[11px] text-slate-500">
+                        3–64 karakter (huruf, angka, _ atau -)
+                      </p>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Email Kedinasan (Opsional)
+                      </label>
+                      <input
+                        type="email"
+                        value={ownEmail}
+                        onChange={(e) => setOwnEmail(e.target.value)}
+                        placeholder="superadmin@dinkes.garutkab.go.id"
+                        className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-kemenkes-600"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        NIP
+                      </label>
+                      <input
+                        type="text"
+                        value={ownNip}
+                        onChange={(e) => setOwnNip(e.target.value)}
+                        className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-kemenkes-600"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        No. HP / WhatsApp
+                      </label>
+                      <input
+                        type="text"
+                        value={ownPhone}
+                        onChange={(e) => setOwnPhone(e.target.value)}
+                        className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-kemenkes-600"
+                      />
+                    </div>
+                  </div>
+
+                  {ownAccMsg && (
+                    <div
+                      role="status"
+                      className={`p-3 rounded-xl text-xs font-medium ${
+                        ownAccMsg.type === 'ok'
+                          ? 'bg-emerald-50 border border-emerald-200 text-emerald-800'
+                          : 'bg-red-50 border border-red-200 text-red-700'
+                      }`}
+                    >
+                      {ownAccMsg.text}
+                    </div>
+                  )}
+                </form>
+              </section>
+
+              {/* Ubah Kata Sandi Akun */}
+              <section className="glass-panel rounded-2xl p-6 space-y-4">
+                <div className="flex items-center justify-between gap-3 pb-3 border-b border-kemenkes-900/10">
+                  <div className="flex items-center gap-3">
+                    <div className="w-9 h-9 rounded-xl bg-kemenkes-50 border border-kemenkes-200 flex items-center justify-center text-kemenkes-700">
+                      <KeyRound className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h3 className="font-display text-base font-bold text-kemenkes-950">
+                        Ubah Kata Sandi Akun
+                      </h3>
+                      <p className="text-xs text-slate-600">
+                        Perbarui kata sandi kredensial akun login Anda
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="submit"
+                    form="own-account-password-form"
+                    disabled={pwLoading}
+                    className="px-3.5 py-2 bg-kemenkes-900 hover:bg-kemenkes-950 text-white text-xs font-semibold rounded-xl flex items-center gap-1.5 disabled:opacity-60"
+                  >
+                    <KeyRound className="w-3.5 h-3.5" />
+                    <span>{pwLoading ? 'Menyimpan...' : 'Perbarui Sandi'}</span>
+                  </button>
+                </div>
+
+                <form
+                  id="own-account-password-form"
+                  onSubmit={(e) => void handleChangeOwnPassword(e)}
+                  className="space-y-3.5"
+                >
+                  {firebaseConnected && !hasPasswordProvider ? (
+                    <div className="p-3 rounded-xl bg-kemenkes-50/80 border border-kemenkes-200 text-xs text-kemenkes-900 leading-relaxed flex items-center justify-between gap-3">
+                      <span>
+                        Akun Google Anda (<strong>{firebaseAuthEmail || ownAccount.email}</strong>) belum memiliki kata sandi lokal. Buat kata sandi baru di bawah untuk mengaktifkan login menggunakan email/username &amp; kata sandi.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowPw((v) => !v)}
+                        className="p-1.5 rounded-lg text-kemenkes-700 hover:bg-kemenkes-100 shrink-0"
+                        aria-label="Tampilkan atau sembunyikan kata sandi"
+                      >
+                        {showPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  ) : (
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Kata Sandi Saat Ini <span className="text-red-600">*</span>
+                      </label>
+                      <div className="relative">
+                        <input
+                          type={showPw ? 'text' : 'password'}
+                          required
+                          value={currentPassword}
+                          onChange={(e) => setCurrentPassword(e.target.value)}
+                          className="w-full px-3 py-2 pr-10 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-kemenkes-600"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPw((v) => !v)}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-kemenkes-800"
+                        >
+                          {showPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Kata Sandi Baru <span className="text-red-600">*</span>
+                      </label>
+                      <input
+                        type={showPw ? 'text' : 'password'}
+                        required
+                        minLength={6}
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                        placeholder="Min. 6 karakter"
+                        className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-kemenkes-600"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Konfirmasi Sandi Baru <span className="text-red-600">*</span>
+                      </label>
+                      <input
+                        type={showPw ? 'text' : 'password'}
+                        required
+                        minLength={6}
+                        value={confirmPassword}
+                        onChange={(e) => setConfirmPassword(e.target.value)}
+                        placeholder="Ulangi kata sandi"
+                        className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-kemenkes-600"
+                      />
+                    </div>
+                  </div>
+
+                  {pwMsg && (
+                    <div
+                      role="status"
+                      className={`p-3 rounded-xl text-xs font-medium ${
+                        pwMsg.type === 'ok'
+                          ? 'bg-emerald-50 border border-emerald-200 text-emerald-800'
+                          : 'bg-red-50 border border-red-200 text-red-700'
+                      }`}
+                    >
+                      {pwMsg.text}
+                    </div>
+                  )}
+                </form>
+              </section>
+            </div>
+          )}
+
+          {/* Search Bar & Feedback Banner */}
+          {activeAccountPage !== 'self' && (
+            <>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="relative w-full sm:w-80">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={accSearch}
+                    onChange={(e) => {
+                      setAccSearch(e.target.value);
+                      setAccountPageByRole({ dinkes: 1, puskesmas: 1, rumah_sakit: 1 });
+                    }}
+                    placeholder="Cari username, nama petugas, email, unit..."
+                    className="w-full pl-8 pr-3 py-2 text-xs bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-kemenkes-600 shadow-xs"
+                  />
+                </div>
+
+                {accountMsg && (
+                  <div
+                    className={`px-3.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2 ${
+                      accountMsg.type === 'ok'
+                        ? 'bg-kemenkes-50 border border-kemenkes-200 text-kemenkes-900'
+                        : 'bg-red-50 border border-red-200 text-red-700'
+                    }`}
+                  >
+                    <span>{accountMsg.text}</span>
+                    <button
+                      type="button"
+                      onClick={() => setAccountMsg(null)}
+                      className="text-slate-500 hover:text-slate-800"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
               </div>
-            )}
-          </div>
 
-          {/* Active Page Side Account Table */}
-          {activeAccountPage === 'dinkes' &&
-            renderAccountTable({
-              role: 'dinkes',
-              title: 'Daftar Akun Dinkes',
-              rows: filteredDinkesAccounts,
-              selectedIds: selectedDinkesIds,
-              onChangeSelected: setSelectedDinkesIds,
-            })}
+              {/* Active Page Side Account Table */}
+              {activeAccountPage === 'dinkes' &&
+                renderAccountTable({
+                  role: 'dinkes',
+                  title: 'Daftar Akun Dinkes',
+                  rows: filteredDinkesAccounts,
+                  selectedIds: selectedDinkesIds,
+                  onChangeSelected: setSelectedDinkesIds,
+                })}
 
-          {activeAccountPage === 'puskesmas' &&
-            renderAccountTable({
-              role: 'puskesmas',
-              title: 'Daftar Akun Puskesmas',
-              rows: filteredPuskesmasAccounts,
-              selectedIds: selectedPkmIds,
-              onChangeSelected: setSelectedPkmIds,
-            })}
+              {activeAccountPage === 'puskesmas' &&
+                renderAccountTable({
+                  role: 'puskesmas',
+                  title: 'Daftar Akun Puskesmas',
+                  rows: filteredPuskesmasAccounts,
+                  selectedIds: selectedPkmIds,
+                  onChangeSelected: setSelectedPkmIds,
+                })}
 
-          {activeAccountPage === 'rumah_sakit' &&
-            renderAccountTable({
-              role: 'rumah_sakit',
-              title: 'Daftar Akun Rumah Sakit',
-              rows: filteredRsAccounts,
-              selectedIds: selectedRsIds,
-              onChangeSelected: setSelectedRsIds,
-            })}
+              {activeAccountPage === 'rumah_sakit' &&
+                renderAccountTable({
+                  role: 'rumah_sakit',
+                  title: 'Daftar Akun Rumah Sakit',
+                  rows: filteredRsAccounts,
+                  selectedIds: selectedRsIds,
+                  onChangeSelected: setSelectedRsIds,
+                })}
+            </>
+          )}
         </div>
       )}
 
@@ -2508,8 +3189,8 @@ export function MasterDataView({
                   <input
                     type="text"
                     required
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
+                    value={newPasswordDraft}
+                    onChange={(e) => setNewPasswordDraft(e.target.value)}
                     className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-kemenkes-600"
                   />
                 </div>
@@ -2584,7 +3265,7 @@ export function MasterDataView({
               </button>
             </div>
 
-            <form onSubmit={handleSaveEditAccount} className="space-y-3">
+            <form onSubmit={(e) => void handleSaveEditAccount(e)} className="space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
@@ -2763,9 +3444,10 @@ export function MasterDataView({
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 text-xs font-semibold bg-kemenkes-700 hover:bg-kemenkes-800 text-white rounded-xl transition-colors shadow-xs"
+                  disabled={editAccountSaving}
+                  className="px-4 py-2 text-xs font-semibold bg-kemenkes-700 hover:bg-kemenkes-800 text-white rounded-xl transition-colors shadow-xs disabled:opacity-60"
                 >
-                  Simpan Perubahan
+                  {editAccountSaving ? 'Menyimpan...' : 'Simpan Perubahan'}
                 </button>
               </div>
             </form>

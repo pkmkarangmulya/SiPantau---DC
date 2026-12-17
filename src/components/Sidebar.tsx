@@ -78,7 +78,6 @@ const MASTER_SUB_MENU_ITEMS: {
 }[] = [
   { id: 'wilayah', label: 'Master Wilayah', icon: MapPin },
   { id: 'akun', label: 'Data Akun', icon: Users },
-  { id: 'profil_dinkes', label: 'Profil Dinkes', icon: ShieldCheck },
 ];
 
 const SETTINGS_SUB_MENU_ITEMS: {
@@ -245,11 +244,6 @@ export function Sidebar({
   };
 
   const handleToggleMaster = () => {
-    if (!isMasterDinkesRoute) {
-      setMasterDropdownOpen(true);
-      onSelectMasterSubMenu(activeMasterSubMenu || 'wilayah');
-      return;
-    }
     setMasterDropdownOpen((prev) => !prev);
   };
 
@@ -259,11 +253,6 @@ export function Sidebar({
   };
 
   const handleTogglePuskesmas = () => {
-    if (!isPuskesmasListRoute) {
-      setPuskesmasDropdownOpen(true);
-      onSelectPuskesmasSubMenu('puskesmas');
-      return;
-    }
     setPuskesmasDropdownOpen((prev) => !prev);
   };
 
@@ -273,11 +262,6 @@ export function Sidebar({
   };
 
   const handleToggleSettings = () => {
-    if (!isSettingsRoute) {
-      setSettingsDropdownOpen(true);
-      onSelectSettingsSubMenu(activeSettingsSubMenu || 'theme');
-      return;
-    }
     setSettingsDropdownOpen((prev) => !prev);
   };
 
@@ -334,10 +318,11 @@ export function Sidebar({
           </button>
 
           <div
+            aria-hidden={!puskesmasDropdownOpen}
             className={`grid transition-all duration-200 ease-out ${
               puskesmasDropdownOpen
                 ? 'grid-rows-[1fr] opacity-100 mt-1'
-                : 'grid-rows-[0fr] opacity-0'
+                : 'grid-rows-[0fr] opacity-0 pointer-events-none'
             }`}
           >
             <div className="overflow-hidden">
@@ -354,6 +339,7 @@ export function Sidebar({
                     <li key={sub.id}>
                       <button
                         type="button"
+                        tabIndex={puskesmasDropdownOpen ? 0 : -1}
                         onClick={() => handleSelectPuskesmasSubMenu(sub.id)}
                         className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs transition-all duration-150 text-left ${
                           subActive
@@ -423,10 +409,11 @@ export function Sidebar({
           </button>
 
           <div
+            aria-hidden={!masterDropdownOpen}
             className={`grid transition-all duration-200 ease-out ${
               masterDropdownOpen
                 ? 'grid-rows-[1fr] opacity-100 mt-1'
-                : 'grid-rows-[0fr] opacity-0'
+                : 'grid-rows-[0fr] opacity-0 pointer-events-none'
             }`}
           >
             <div className="overflow-hidden">
@@ -443,6 +430,7 @@ export function Sidebar({
                     <li key={sub.id}>
                       <button
                         type="button"
+                        tabIndex={masterDropdownOpen ? 0 : -1}
                         onClick={() => handleSelectMasterSubMenu(sub.id)}
                         className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs transition-all duration-150 text-left ${
                           subActive
@@ -512,10 +500,11 @@ export function Sidebar({
           </button>
 
           <div
+            aria-hidden={!settingsDropdownOpen}
             className={`grid transition-all duration-200 ease-out ${
               settingsDropdownOpen
                 ? 'grid-rows-[1fr] opacity-100 mt-1'
-                : 'grid-rows-[0fr] opacity-0'
+                : 'grid-rows-[0fr] opacity-0 pointer-events-none'
             }`}
           >
             <div className="overflow-hidden">
@@ -532,6 +521,7 @@ export function Sidebar({
                     <li key={sub.id}>
                       <button
                         type="button"
+                        tabIndex={settingsDropdownOpen ? 0 : -1}
                         onClick={() => handleSelectSubMenu(sub.id)}
                         className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs transition-all duration-150 text-left ${
                           subActive

@@ -65,12 +65,14 @@ interface PuskesmasProfileViewProps {
     email: string;
     nip: string;
     phone: string;
-  }) => { ok: boolean; error?: string };
+  }) => Promise<{ ok: boolean; error?: string }> | { ok: boolean; error?: string };
   onChangePassword: (payload: {
     currentPassword: string;
     newPassword: string;
   }) => Promise<{ ok: boolean; error?: string }> | { ok: boolean; error?: string };
   firebaseConnected?: boolean;
+  firebaseAuthEmail?: string | null;
+  hasPasswordProvider?: boolean;
   hasLinkedEmail?: boolean;
   onLinkEmail?: (
     email: string
@@ -119,6 +121,8 @@ export function PuskesmasProfileView({
   onUpdateAccountProfile,
   onChangePassword,
   firebaseConnected = false,
+  firebaseAuthEmail = null,
+  hasPasswordProvider = true,
   hasLinkedEmail = false,
   onLinkEmail,
   onAssignWilayah,
@@ -216,6 +220,7 @@ export function PuskesmasProfileView({
   const [accEmail, setAccEmail] = useState('');
   const [accNip, setAccNip] = useState('');
   const [accPhone, setAccPhone] = useState('');
+  const [accLoading, setAccLoading] = useState(false);
   const [accMsg, setAccMsg] = useState<{
     type: 'ok' | 'err';
     text: string;
@@ -228,6 +233,7 @@ export function PuskesmasProfileView({
   const [showCurrentPw, setShowCurrentPw] = useState(false);
   const [showNewPw, setShowNewPw] = useState(false);
   const [showConfirmPw, setShowConfirmPw] = useState(false);
+  const [pwLoading, setPwLoading] = useState(false);
   const [pwMsg, setPwMsg] = useState<{
     type: 'ok' | 'err';
     text: string;
@@ -433,26 +439,31 @@ export function PuskesmasProfileView({
     }
   };
 
-  const handleSaveAccount = (e: React.FormEvent) => {
+  const handleSaveAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     setAccMsg(null);
-    const res = onUpdateAccountProfile({
-      name: accName,
-      username: accUsername,
-      email: accEmail,
-      nip: accNip,
-      phone: accPhone,
-    });
-    if (res.ok) {
-      setAccMsg({
-        type: 'ok',
-        text: 'Profil akun petugas berhasil disimpan.',
+    setAccLoading(true);
+    try {
+      const res = await onUpdateAccountProfile({
+        name: accName,
+        username: accUsername,
+        email: accEmail,
+        nip: accNip,
+        phone: accPhone,
       });
-    } else {
-      setAccMsg({
-        type: 'err',
-        text: res.error || 'Gagal menyimpan profil akun.',
-      });
+      if (res.ok) {
+        setAccMsg({
+          type: 'ok',
+          text: 'Profil akun petugas berhasil disimpan.',
+        });
+      } else {
+        setAccMsg({
+          type: 'err',
+          text: res.error || 'Gagal menyimpan profil akun.',
+        });
+      }
+    } finally {
+      setAccLoading(false);
     }
   };
 
@@ -466,23 +477,28 @@ export function PuskesmasProfileView({
       });
       return;
     }
-    const res = await onChangePassword({
-      currentPassword,
-      newPassword,
-    });
-    if (res.ok) {
-      setCurrentPassword('');
-      setNewPassword('');
-      setConfirmPassword('');
-      setPwMsg({
-        type: 'ok',
-        text: 'Kata sandi akun berhasil diperbarui. Gunakan kata sandi baru saat masuk kembali.',
+    setPwLoading(true);
+    try {
+      const res = await onChangePassword({
+        currentPassword,
+        newPassword,
       });
-    } else {
-      setPwMsg({
-        type: 'err',
-        text: res.error || 'Gagal memperbarui kata sandi.',
-      });
+      if (res.ok) {
+        setCurrentPassword('');
+        setNewPassword('');
+        setConfirmPassword('');
+        setPwMsg({
+          type: 'ok',
+          text: 'Kata sandi akun berhasil diperbarui. Gunakan kata sandi baru saat masuk kembali.',
+        });
+      } else {
+        setPwMsg({
+          type: 'err',
+          text: res.error || 'Gagal memperbarui kata sandi.',
+        });
+      }
+    } finally {
+      setPwLoading(false);
     }
   };
 
@@ -1110,14 +1126,19 @@ export function PuskesmasProfileView({
               <button
                 type="submit"
                 form="account-profile-form"
-                className="px-4 py-2 bg-kemenkes-700 hover:bg-kemenkes-800 text-white text-xs font-semibold rounded-xl transition-colors flex items-center gap-1.5 shadow-xs shrink-0"
+                disabled={accLoading}
+                className="px-4 py-2 bg-kemenkes-700 hover:bg-kemenkes-800 text-white text-xs font-semibold rounded-xl transition-colors flex items-center gap-1.5 shadow-xs shrink-0 disabled:opacity-60"
               >
                 <Save className="w-4 h-4" />
-                <span>{cfg.btnSaveAccount}</span>
+                <span>{accLoading ? 'Menyimpan...' : cfg.btnSaveAccount}</span>
               </button>
             </div>
 
-            <form id="account-profile-form" onSubmit={handleSaveAccount} className="space-y-4 pt-1">
+            <form
+              id="account-profile-form"
+              onSubmit={(e) => void handleSaveAccount(e)}
+              className="space-y-4 pt-1"
+            >
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -1223,41 +1244,52 @@ export function PuskesmasProfileView({
               <button
                 type="submit"
                 form="password-change-form"
-                className="px-4 py-2 bg-kemenkes-900 hover:bg-kemenkes-950 text-white text-xs font-semibold rounded-xl transition-colors flex items-center gap-1.5 shadow-xs shrink-0"
+                disabled={pwLoading}
+                className="px-4 py-2 bg-kemenkes-900 hover:bg-kemenkes-950 text-white text-xs font-semibold rounded-xl transition-colors flex items-center gap-1.5 shadow-xs shrink-0 disabled:opacity-60"
               >
                 <KeyRound className="w-3.5 h-3.5" />
-                <span>{cfg.btnUpdatePassword}</span>
+                <span>{pwLoading ? 'Menyimpan...' : cfg.btnUpdatePassword}</span>
               </button>
             </div>
 
-            <form id="password-change-form" onSubmit={handleSavePassword} className="space-y-4 pt-1">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Kata Sandi Saat Ini <span className="text-red-600">*</span>
-                </label>
-                <div className="relative">
-                  <input
-                    type={showCurrentPw ? 'text' : 'password'}
-                    required
-                    value={currentPassword}
-                    onChange={(e) => setCurrentPassword(e.target.value)}
-                    placeholder="Masukkan kata sandi saat ini"
-                    className="w-full px-3 py-2 pr-10 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-kemenkes-600"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowCurrentPw((v) => !v)}
-                    aria-label="Tampilkan atau sembunyikan kata sandi saat ini"
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-kemenkes-800"
-                  >
-                    {showCurrentPw ? (
-                      <EyeOff className="w-4 h-4" />
-                    ) : (
-                      <Eye className="w-4 h-4" />
-                    )}
-                  </button>
+            <form
+              id="password-change-form"
+              onSubmit={(e) => void handleSavePassword(e)}
+              className="space-y-4 pt-1"
+            >
+              {firebaseConnected && !hasPasswordProvider ? (
+                <div className="p-3 rounded-xl bg-kemenkes-50/80 border border-kemenkes-200 text-xs text-kemenkes-900 leading-relaxed">
+                  Akun Google Anda (<strong>{firebaseAuthEmail || accountSource.email}</strong>) belum memiliki kata sandi lokal. Buat kata sandi baru di bawah untuk mengaktifkan login menggunakan email/username &amp; kata sandi.
                 </div>
-              </div>
+              ) : (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Kata Sandi Saat Ini <span className="text-red-600">*</span>
+                  </label>
+                  <div className="relative">
+                    <input
+                      type={showCurrentPw ? 'text' : 'password'}
+                      required
+                      value={currentPassword}
+                      onChange={(e) => setCurrentPassword(e.target.value)}
+                      placeholder="Masukkan kata sandi saat ini"
+                      className="w-full px-3 py-2 pr-10 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-kemenkes-600"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowCurrentPw((v) => !v)}
+                      aria-label="Tampilkan atau sembunyikan kata sandi saat ini"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-kemenkes-800"
+                    >
+                      {showCurrentPw ? (
+                        <EyeOff className="w-4 h-4" />
+                      ) : (
+                        <Eye className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>

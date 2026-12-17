@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Clock,
   Edit3,
+  Eye,
   FileSpreadsheet,
   Home,
   Plus,
@@ -60,6 +61,7 @@ interface CasesViewProps {
   onRejectBackdate?: (caseId: string) => void;
   onExportFiltered: (filtered: DbdCase[], periodLabel: string) => void;
   onExportFilteredPdf: (filtered: DbdCase[], periodLabel: string) => void;
+  onPreviewFiltered?: (filtered: DbdCase[], periodLabel: string) => void;
   onQuickVerify: (caseId: string) => void;
   onBackToDinkes?: () => void;
   hasMoreCases?: boolean;
@@ -87,6 +89,7 @@ export function CasesView({
   onRejectBackdate,
   onExportFiltered,
   onExportFilteredPdf,
+  onPreviewFiltered,
   onQuickVerify,
   onBackToDinkes,
   hasMoreCases,
@@ -321,6 +324,17 @@ export function CasesView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
+            {onPreviewFiltered && (
+              <button
+                type="button"
+                onClick={() => onPreviewFiltered(filteredCases, `${monthLabel} 2026`)}
+                className="px-4 py-2 text-sm font-medium bg-emerald-800 hover:bg-emerald-900 text-white rounded-xl transition-colors flex items-center gap-2 whitespace-nowrap shrink-0"
+              >
+                <Eye className="w-4 h-4" />
+                <span>Pratinjau ({filteredCases.length})</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => onExportFiltered(filteredCases, `${monthLabel} 2026`)}

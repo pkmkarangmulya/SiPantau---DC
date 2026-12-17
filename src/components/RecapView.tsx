@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { FileSpreadsheet, Home, Printer } from 'lucide-react';
+import { Eye, FileSpreadsheet, Home, Printer } from 'lucide-react';
 import {
   DbdCase,
   DinkesPageSettings,
@@ -45,6 +45,12 @@ interface RecapViewProps {
     periodLabel: string;
     kabupatenKotaId?: string;
   }) => void;
+  onPreviewRecap?: (params: {
+    cases: DbdCase[];
+    groupBy: 'kabupaten' | 'kecamatan' | 'puskesmas' | 'kelurahan';
+    periodLabel: string;
+    kabupatenKotaId?: string;
+  }) => void;
   onBackToDinkes?: () => void;
 }
 
@@ -60,6 +66,7 @@ export function RecapView({
   rsSettings = DEFAULT_RS_PAGE_SETTINGS,
   onExportRecap,
   onExportRecapPdf,
+  onPreviewRecap,
   onBackToDinkes,
 }: RecapViewProps) {
   const isDinkes = currentUser.role === 'dinkes';
@@ -261,6 +268,27 @@ export function RecapView({
               </option>
             ))}
           </select>
+
+          {onPreviewRecap && (
+            <button
+              type="button"
+              onClick={() =>
+                onPreviewRecap({
+                  cases: periodCases,
+                  groupBy,
+                  periodLabel: `${monthLabel} 2026`,
+                  kabupatenKotaId:
+                    groupBy !== 'kabupaten' && selectedKabId !== 'ALL'
+                      ? selectedKabId
+                      : undefined,
+                })
+              }
+              className="px-4 py-2 text-sm font-semibold bg-emerald-800 hover:bg-emerald-900 text-white rounded-xl transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 shadow-xs"
+            >
+              <Eye className="w-4 h-4" />
+              <span>Pratinjau</span>
+            </button>
+          )}
 
           <button
             type="button"

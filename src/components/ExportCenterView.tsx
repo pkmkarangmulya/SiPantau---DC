@@ -22,6 +22,7 @@ import { exportDbdWorkbook } from '../utils/excelExport';
 import {
   exportDbdPdfReport,
   formatTitimangsaDate,
+  PdfPageOrientation,
   PdfTitimangsa,
 } from '../utils/pdfExport';
 import {
@@ -44,6 +45,9 @@ interface ExportCenterViewProps {
   onBackToDinkes?: () => void;
 }
 
+const DEFAULT_EXPORT_TITLE =
+  'Laporan Program Pengendalian Demam Berdarah Dengue (DBD)';
+
 export function ExportCenterView({
   currentUser,
   rawAccount,
@@ -64,6 +68,9 @@ export function ExportCenterView({
   const cfg = isDinkes ? dinkesSettings : unitCfg;
   const rsKabId = currentUser.kabupatenKotaId || 'kab-3205';
 
+  const [reportTitle, setReportTitle] = useState<string>(DEFAULT_EXPORT_TITLE);
+  const [pdfOrientation, setPdfOrientation] =
+    useState<PdfPageOrientation>('landscape');
   const [selectedMonth, setSelectedMonth] = useState<number>(0);
   const [selectedKab, setSelectedKab] = useState<string>('all');
   const [selectedKec, setSelectedKec] = useState<string>('all');
@@ -243,18 +250,22 @@ export function ExportCenterView({
           : `Seluruh Provinsi Jawa Barat (${kabupatenKotaList.length} Kab/Kota)`;
   }, [isPkm, isRs, myPuskesmas, currentUser.unitName, selectedKec, kecamatanList, selectedKab, kabupatenKotaList]);
 
-  const handleDownload = () => {
+  const handleDownload = (customTitle?: string) => {
     if (
       !includeRecapKab &&
       !includeRecapKec &&
       !includeRecapPkm &&
       !includeRecapKel &&
       !includeCases &&
-      !includePe
+      !includePe &&
+      !includeBulanan
     ) {
       setExportMessage('Pilih minimal satu worksheet untuk diekspor.');
       return;
     }
+
+    const effectiveTitle =
+      (customTitle ?? reportTitle).trim() || DEFAULT_EXPORT_TITLE;
 
     const slug =
       isPkm || isRs
@@ -275,12 +286,14 @@ export function ExportCenterView({
       },
       {
         filename: `Laporan_DBD_${slug}_${new Date().toISOString().slice(0, 10)}.xlsx`,
+        reportTitle: effectiveTitle,
         includeRecapKabupaten: includeRecapKab,
         includeRecapKecamatan: includeRecapKec,
         includeRecapPuskesmas: includeRecapPkm,
         includeRecapKelurahan: includeRecapKel,
         includeCaseDetails: includeCases,
         includePeVector: includePe,
+        includeLaporanBulananGolonganUmur: includeBulanan,
         periodLabel: `${monthLabel} 2026`,
         scopeLabel,
         exportedBy: `${currentUser.name} (${currentUser.unitName})`,
@@ -288,7 +301,7 @@ export function ExportCenterView({
     );
 
     setExportMessage(
-      `File Excel berhasil dibuat dengan ${filteredCases.length} baris data kasus dan rekap wilayah.`
+      `File Excel "${effectiveTitle}" berhasil dibuat dengan ${filteredCases.length} baris data kasus dan rekap wilayah.`
     );
   };
 
@@ -306,7 +319,10 @@ export function ExportCenterView({
     [accountSource.name, accountSource.nip, myPuskesmas, isRs]
   );
 
-  const handleDownloadPdf = () => {
+  const handleDownloadPdf = (
+    customTitle?: string,
+    customOrientation?: PdfPageOrientation
+  ) => {
     if (
       !includeRecapKab &&
       !includeRecapKec &&
@@ -319,6 +335,10 @@ export function ExportCenterView({
       setExportMessage('Pilih minimal satu bagian laporan untuk dicetak ke PDF.');
       return;
     }
+
+    const effectiveTitle =
+      (customTitle ?? reportTitle).trim() || DEFAULT_EXPORT_TITLE;
+    const effectiveOrientation = customOrientation ?? pdfOrientation;
 
     const slug =
       isPkm || isRs
@@ -341,7 +361,8 @@ export function ExportCenterView({
       },
       {
         filename: `Laporan_DBD_${slug}_${new Date().toISOString().slice(0, 10)}.pdf`,
-        title: 'Laporan Program Pengendalian Demam Berdarah Dengue (DBD)',
+        title: effectiveTitle,
+        orientation: effectiveOrientation,
         periodLabel: `${monthLabel} 2026`,
         scopeLabel,
         unitAddress: myPuskesmas?.address,
@@ -357,7 +378,7 @@ export function ExportCenterView({
     );
 
     setExportMessage(
-      `Laporan PDF resmi (${filteredCases.length} data kasus) dengan titimangsa Garut berhasil dicetak/diunduh.`
+      `Laporan PDF (${effectiveOrientation === 'portrait' ? 'Portrait' : 'Landscape'}, ${filteredCases.length} data kasus) berhasil dicetak/diunduh.`
     );
   };
 
@@ -402,6 +423,53 @@ export function ExportCenterView({
           </div>
 
           <div className="space-y-3.5">
+            <div>
+              <label
+                htmlFor="export-report-title"
+                className="block text-xs font-medium text-slate-700 mb-1"
+              >
+                Judul Laporan
+              </label>
+              <input
+                id="export-report-title"
+                type="text"
+                value={reportTitle}
+                onChange={(e) => setReportTitle(e.target.value)}
+                placeholder={DEFAULT_EXPORT_TITLE}
+                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-kemenkes-600"
+              />
+            </div>
+
+            <div>
+              <div className="block text-xs font-medium text-slate-700 mb-1">
+                Orientasi Halaman PDF
+              </div>
+              <div className="grid grid-cols-2 gap-1 p-1 bg-kemenkes-100/75 rounded-xl border border-kemenkes-200">
+                <button
+                  type="button"
+                  onClick={() => setPdfOrientation('landscape')}
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                    pdfOrientation === 'landscape'
+                      ? 'bg-white text-kemenkes-950 shadow-xs'
+                      : 'text-slate-600 hover:text-kemenkes-900'
+                  }`}
+                >
+                  Landscape (Melebar)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPdfOrientation('portrait')}
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                    pdfOrientation === 'portrait'
+                      ? 'bg-white text-kemenkes-950 shadow-xs'
+                      : 'text-slate-600 hover:text-kemenkes-900'
+                  }`}
+                >
+                  Portrait (Tegak)
+                </button>
+              </div>
+            </div>
+
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
                 Periode Bulan Onset Kasus
@@ -584,7 +652,7 @@ export function ExportCenterView({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <button
                 type="button"
-                onClick={handleDownload}
+                onClick={() => handleDownload()}
                 className="w-full py-2.5 px-4 bg-kemenkes-700 hover:bg-kemenkes-800 text-white text-sm font-semibold rounded-xl transition-colors flex items-center justify-center gap-2 shadow-xs"
               >
                 <Download className="w-4 h-4" />
@@ -593,7 +661,7 @@ export function ExportCenterView({
 
               <button
                 type="button"
-                onClick={handleDownloadPdf}
+                onClick={() => handleDownloadPdf()}
                 className="w-full py-2.5 px-4 bg-kemenkes-950 hover:bg-kemenkes-900 text-white text-sm font-semibold rounded-xl transition-colors flex items-center justify-center gap-2 shadow-xs"
               >
                 <Printer className="w-4 h-4" />
@@ -606,15 +674,15 @@ export function ExportCenterView({
         <div className="lg:col-span-7 space-y-6">
           <div className="glass-panel rounded-2xl overflow-hidden">
             <div className="px-6 py-4 border-b border-kemenkes-900/10 flex items-center justify-between gap-4">
-              <div className="flex items-center gap-2.5">
-                <FileSpreadsheet className="w-5 h-5 text-kemenkes-700" />
-                <div>
-                  <h2 className="font-display text-base font-bold text-kemenkes-950">
-                    {cfg.exportPreviewTitle}
+              <div className="flex items-center gap-2.5 min-w-0">
+                <FileSpreadsheet className="w-5 h-5 text-kemenkes-700 shrink-0" />
+                <div className="min-w-0">
+                  <h2 className="font-display text-base font-bold text-kemenkes-950 truncate">
+                    {reportTitle.trim() || cfg.exportPreviewTitle}
                   </h2>
-                  <p className="text-xs text-slate-600">
-                    {monthLabel} 2026 · {filteredCases.length} total kasus termasuk dalam
-                    file
+                  <p className="text-xs text-slate-600 tabular-nums">
+                    {monthLabel} 2026 · {filteredCases.length} total kasus · PDF{' '}
+                    {pdfOrientation === 'portrait' ? 'Portrait' : 'Landscape'}
                   </p>
                 </div>
               </div>
@@ -727,8 +795,12 @@ export function ExportCenterView({
         monthLabel={monthLabel}
         scopeLabel={scopeLabel}
         titimangsa={titimangsa}
-        onDownloadPdf={handleDownloadPdf}
-        onDownloadExcel={handleDownload}
+        reportTitle={reportTitle}
+        onChangeReportTitle={setReportTitle}
+        orientation={pdfOrientation}
+        onChangeOrientation={setPdfOrientation}
+        onDownloadPdf={(title, orient) => handleDownloadPdf(title, orient)}
+        onDownloadExcel={(title) => handleDownload(title)}
       />
     </div>
   );

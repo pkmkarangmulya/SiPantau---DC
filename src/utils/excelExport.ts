@@ -11,12 +11,14 @@ import { getAgeGroup } from './epidemiology';
 
 export interface ExcelExportOptions {
   filename?: string;
+  reportTitle?: string;
   includeRecapKabupaten?: boolean;
   includeRecapKecamatan?: boolean;
   includeRecapPuskesmas?: boolean;
   includeRecapKelurahan?: boolean;
   includeCaseDetails?: boolean;
   includePeVector?: boolean;
+  includeLaporanBulananGolonganUmur?: boolean;
   periodLabel: string;
   scopeLabel: string;
   exportedBy: string;
@@ -139,13 +141,19 @@ export function exportDbdWorkbook(
   const kabMap = new Map(kabupatenKotaList.map((k) => [k.id, k.name]));
   const kecMap = new Map(kecamatanList.map((k) => [k.id, k.name]));
   const pkmMap = new Map(puskesmasList.map((p) => [p.id, p.name]));
-  const kelMap = new Map(kelurahanList.map((k) => [k.id, k.name]));
+  const kelMap = new Map(kelurahanList.map((k) => [k.id, k]));
 
   const wb = XLSX.utils.book_new();
 
   // Metadata / Cover summary sheet
   const infoRows = [
-    { Keterangan: 'Sistem', Nilai: 'SISMONEV DBD — Provinsi Jawa Barat' },
+    {
+      Keterangan: 'Judul Laporan',
+      Nilai:
+        options.reportTitle?.trim() ||
+        'Laporan Program Pengendalian Demam Berdarah Dengue (DBD)',
+    },
+    { Keterangan: 'Sistem', Nilai: 'SIPANTAU-DCM — Provinsi Jawa Barat' },
     { Keterangan: 'Provinsi', Nilai: 'Provinsi Jawa Barat' },
     { Keterangan: 'Cakupan Wilayah', Nilai: options.scopeLabel },
     { Keterangan: 'Periode Laporan', Nilai: options.periodLabel },
@@ -160,8 +168,116 @@ export function exportDbdWorkbook(
     { Keterangan: 'Jumlah Baris Kasus', Nilai: cases.length },
   ];
   const infoSheet = XLSX.utils.json_to_sheet(infoRows);
-  infoSheet['!cols'] = [{ wch: 24 }, { wch: 56 }];
+  infoSheet['!cols'] = [{ wch: 24 }, { wch: 64 }];
   XLSX.utils.book_append_sheet(wb, infoSheet, 'Info_Laporan');
+
+  if (options.includeLaporanBulananGolonganUmur) {
+    const totals = {
+      g1: { l: { p: 0, m: 0 }, p: { p: 0, m: 0 } },
+      g2: { l: { p: 0, m: 0 }, p: { p: 0, m: 0 } },
+      g3: { l: { p: 0, m: 0 }, p: { p: 0, m: 0 } },
+      g4: { l: { p: 0, m: 0 }, p: { p: 0, m: 0 } },
+      g5: { l: { p: 0, m: 0 }, p: { p: 0, m: 0 } },
+      tot: { l: { p: 0, m: 0 }, p: { p: 0, m: 0 } },
+    };
+
+    const bulananRows: Record<string, string | number>[] = cases.map((c, idx) => {
+      const kelObj = kelMap.get(c.kelurahanId);
+      const alamat = `${c.alamat}${kelObj ? `, ${kelObj.jenis === 'Desa' ? 'Desa' : 'Kel.'} ${kelObj.name}` : ''}, Kec. ${kecMap.get(c.kecamatanId) ?? '-'}`;
+      const isMale = c.jenisKelamin === 'L';
+      const mVal = c.statusAkhir === 'Meninggal' ? 1 : 0;
+      const pVal = 1;
+
+      let groupIdx = 0;
+      if (c.umur < 1) groupIdx = 0;
+      else if (c.umur <= 4) groupIdx = 1;
+      else if (c.umur <= 14) groupIdx = 2;
+      else if (c.umur <= 44) groupIdx = 3;
+      else groupIdx = 4;
+
+      const targetGroup = [totals.g1, totals.g2, totals.g3, totals.g4, totals.g5][groupIdx];
+      if (isMale) {
+        targetGroup.l.p += pVal;
+        targetGroup.l.m += mVal;
+        totals.tot.l.p += pVal;
+        totals.tot.l.m += mVal;
+      } else {
+        targetGroup.p.p += pVal;
+        targetGroup.p.m += mVal;
+        totals.tot.p.p += pVal;
+        totals.tot.p.m += mVal;
+      }
+
+      const cell = (g: number, gender: 'L' | 'P', kind: 'P' | 'M'): number | '' => {
+        if (groupIdx !== g || c.jenisKelamin !== gender) return '';
+        return kind === 'P' ? pVal : mVal;
+      };
+
+      return {
+        No: idx + 1,
+        Nama_Pasien: c.namaPasien,
+        Alamat: alamat,
+        '<1th_L_P': cell(0, 'L', 'P'),
+        '<1th_L_M': cell(0, 'L', 'M'),
+        '<1th_P_P': cell(0, 'P', 'P'),
+        '<1th_P_M': cell(0, 'P', 'M'),
+        '1-4th_L_P': cell(1, 'L', 'P'),
+        '1-4th_L_M': cell(1, 'L', 'M'),
+        '1-4th_P_P': cell(1, 'P', 'P'),
+        '1-4th_P_M': cell(1, 'P', 'M'),
+        '5-14th_L_P': cell(2, 'L', 'P'),
+        '5-14th_L_M': cell(2, 'L', 'M'),
+        '5-14th_P_P': cell(2, 'P', 'P'),
+        '5-14th_P_M': cell(2, 'P', 'M'),
+        '15-44th_L_P': cell(3, 'L', 'P'),
+        '15-44th_L_M': cell(3, 'L', 'M'),
+        '15-44th_P_P': cell(3, 'P', 'P'),
+        '15-44th_P_M': cell(3, 'P', 'M'),
+        '>44th_L_P': cell(4, 'L', 'P'),
+        '>44th_L_M': cell(4, 'L', 'M'),
+        '>44th_P_P': cell(4, 'P', 'P'),
+        '>44th_P_M': cell(4, 'P', 'M'),
+        Total_L_P: isMale ? pVal : '',
+        Total_L_M: isMale ? mVal : '',
+        Total_P_P: !isMale ? pVal : '',
+        Total_P_M: !isMale ? mVal : '',
+      };
+    });
+
+    bulananRows.push({
+      No: '',
+      Nama_Pasien: 'JUMLAH KESELURUHAN',
+      Alamat: '',
+      '<1th_L_P': totals.g1.l.p,
+      '<1th_L_M': totals.g1.l.m,
+      '<1th_P_P': totals.g1.p.p,
+      '<1th_P_M': totals.g1.p.m,
+      '1-4th_L_P': totals.g2.l.p,
+      '1-4th_L_M': totals.g2.l.m,
+      '1-4th_P_P': totals.g2.p.p,
+      '1-4th_P_M': totals.g2.p.m,
+      '5-14th_L_P': totals.g3.l.p,
+      '5-14th_L_M': totals.g3.l.m,
+      '5-14th_P_P': totals.g3.p.p,
+      '5-14th_P_M': totals.g3.p.m,
+      '15-44th_L_P': totals.g4.l.p,
+      '15-44th_L_M': totals.g4.l.m,
+      '15-44th_P_P': totals.g4.p.p,
+      '15-44th_P_M': totals.g4.p.m,
+      '>44th_L_P': totals.g5.l.p,
+      '>44th_L_M': totals.g5.l.m,
+      '>44th_P_P': totals.g5.p.p,
+      '>44th_P_M': totals.g5.p.m,
+      Total_L_P: totals.tot.l.p,
+      Total_L_M: totals.tot.l.m,
+      Total_P_P: totals.tot.p.p,
+      Total_P_M: totals.tot.p.m,
+    });
+
+    const wsBulanan = XLSX.utils.json_to_sheet(bulananRows);
+    wsBulanan['!cols'] = autoFitColumns(bulananRows);
+    XLSX.utils.book_append_sheet(wb, wsBulanan, 'Laporan_Bulanan_Umur');
+  }
 
   if (options.includeRecapKabupaten && recapKabupaten.length > 0) {
     const rows = mapRecapRows(recapKabupaten, 'Nama_Kabupaten_Kota');
@@ -203,7 +319,7 @@ export function exportDbdWorkbook(
       JK: c.jenisKelamin,
       Alamat: c.alamat,
       RT_RW: c.rtRw,
-      Desa_Kelurahan: kelMap.get(c.kelurahanId) ?? '-',
+      Desa_Kelurahan: kelMap.get(c.kelurahanId)?.name ?? '-',
       Kecamatan: kecMap.get(c.kecamatanId) ?? '-',
       Kabupaten_Kota: kabMap.get(c.kabupatenKotaId) ?? '-',
       Provinsi: 'Jawa Barat',
@@ -245,7 +361,7 @@ export function exportDbdWorkbook(
       No: idx + 1,
       No_Register: c.noRegister,
       Nama_Pasien: c.namaPasien,
-      Desa_Kelurahan: kelMap.get(c.kelurahanId) ?? '-',
+      Desa_Kelurahan: kelMap.get(c.kelurahanId)?.name ?? '-',
       Kecamatan: kecMap.get(c.kecamatanId) ?? '-',
       Kabupaten_Kota: kabMap.get(c.kabupatenKotaId) ?? '-',
       Puskesmas: pkmMap.get(c.puskesmasId) ?? '-',

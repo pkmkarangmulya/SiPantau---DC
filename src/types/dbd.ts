@@ -521,12 +521,29 @@ export interface DinkesPageSettings {
   kepalaDinkesPangkat?: string;
   kabidP2pNama?: string;
   kabidP2pNip?: string;
+  kabidP2pJabatan?: string;
+  subKoordNama?: string;
+  subKoordNip?: string;
+  subKoordJabatan?: string;
+  programerNama?: string;
+  programerNip?: string;
+  programerJabatan?: string;
+  programerPhone?: string;
+  programerList?: DinkesProgramerEntry[];
   alamatKantor?: string;
   teleponKantor?: string;
   hotlineDbd?: string;
   emailResmi?: string;
   websiteResmi?: string;
   visiMisi?: string;
+}
+
+export interface DinkesProgramerEntry {
+  id: string;
+  nama: string;
+  nip: string;
+  jabatan: string;
+  phone: string;
 }
 
 export interface PuskesmasPageSettings {
@@ -647,4 +664,4 @@ export type SettingsSubMenu =
   | 'login_form'
   | 'header';
 
-export type MasterSubMenu = 'wilayah' | 'akun' | 'profil_dinkes';
+export type MasterSubMenu = 'wilayah' | 'akun';

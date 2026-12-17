@@ -1,5 +1,9 @@
 import {
   createUserWithEmailAndPassword,
+  EmailAuthProvider,
+  linkWithCredential,
+  reauthenticateWithCredential,
+  reauthenticateWithPopup,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
@@ -51,6 +55,7 @@ import {
   clampNumber,
   db,
   emailToInviteId,
+  getReadableFirestoreErrorMessage,
   googleProvider,
   handleFirestoreError,
   OperationType,
@@ -1134,7 +1139,23 @@ export async function signInWithUsernamePassword(
 
   const isEmail = cleanId.includes('@');
   const cleanLower = cleanId.toLowerCase();
-  const authEmail = isEmail ? cleanLower : usernameToSyntheticEmail(cleanId);
+  let authEmail = isEmail ? cleanLower : usernameToSyntheticEmail(cleanId);
+
+  if (!isEmail && /^[a-z0-9_-]{1,80}$/.test(cleanLower)) {
+    try {
+      const unameSnap = await getDoc(doc(db, 'usernames', cleanLower));
+      const mappedAuthEmail = unameSnap.data()?.authEmail;
+      if (
+        unameSnap.exists() &&
+        typeof mappedAuthEmail === 'string' &&
+        isSyntheticEmail(mappedAuthEmail)
+      ) {
+        authEmail = mappedAuthEmail.trim().toLowerCase();
+      }
+    } catch {
+      // Fallback ke email sintetis standar
+    }
+  }
 
   let userCred: UserCredential;
   try {
@@ -1375,21 +1396,128 @@ export async function linkOrUpdateEmailToAccount(
   };
 }
 
-export async function updateFirebaseAccountPassword(
-  newPassword: string
-): Promise<{ ok: boolean; error?: string }> {
-  if (!auth.currentUser) {
+export async function changeFirebasePasswordForCurrentUser(payload: {
+  currentPassword: string;
+  newPassword: string;
+  skipCurrentPasswordIfUnset?: boolean;
+}): Promise<{ ok: boolean; error?: string }> {
+  const user = auth.currentUser;
+  if (!user) {
     return { ok: false, error: 'Sesi Firebase tidak aktif.' };
   }
+  if (!user.email) {
+    return {
+      ok: false,
+      error: 'Akun Firebase Auth belum memiliki alamat email autentikasi.',
+    };
+  }
+  if (payload.newPassword.length < 6) {
+    return {
+      ok: false,
+      error: 'Kata sandi baru minimal harus 6 karakter.',
+    };
+  }
+
+  const hasPasswordProvider = user.providerData.some(
+    (p) => p.providerId === 'password'
+  );
+  const hasGoogleProvider = user.providerData.some(
+    (p) => p.providerId === 'google.com'
+  );
+
+  // Jika login melalui Google dan belum memiliki penyedia kata sandi, tautkan kata sandi baru langsung
+  if (!hasPasswordProvider) {
+    const cred = EmailAuthProvider.credential(user.email, payload.newPassword);
+    try {
+      await linkWithCredential(user, cred);
+      await user.reload().catch(() => {});
+      return { ok: true };
+    } catch (err: any) {
+      if (err?.code === 'auth/requires-recent-login') {
+        try {
+          await reauthenticateWithPopup(user, googleProvider);
+          await linkWithCredential(user, cred);
+          await user.reload().catch(() => {});
+          return { ok: true };
+        } catch (reauthErr: any) {
+          return {
+            ok: false,
+            error:
+              reauthErr?.message ||
+              'Gagal memverifikasi ulang akun Google sebelum membuat kata sandi baru.',
+          };
+        }
+      }
+      if (
+        err?.code === 'auth/provider-already-linked' ||
+        err?.code === 'auth/credential-already-in-use'
+      ) {
+        try {
+          await updatePassword(user, payload.newPassword);
+          await user.reload().catch(() => {});
+          return { ok: true };
+        } catch (updErr: any) {
+          return {
+            ok: false,
+            error: updErr?.message || 'Gagal memperbarui kata sandi Firebase Auth.',
+          };
+        }
+      }
+      return {
+        ok: false,
+        error: err?.message || 'Gagal menautkan kata sandi baru ke akun Firebase Auth.',
+      };
+    }
+  }
+
+  // Sudah memiliki penyedia Email/Password
   try {
-    await updatePassword(auth.currentUser, newPassword);
+    if (!payload.skipCurrentPasswordIfUnset) {
+      if (!payload.currentPassword) {
+        return { ok: false, error: 'Masukkan kata sandi saat ini.' };
+      }
+      const cred = EmailAuthProvider.credential(
+        user.email,
+        payload.currentPassword
+      );
+      await reauthenticateWithCredential(user, cred);
+    }
+    await updatePassword(user, payload.newPassword);
+    await user.reload().catch(() => {});
     return { ok: true };
   } catch (err: any) {
+    if (
+      err?.code === 'auth/requires-recent-login' &&
+      hasGoogleProvider
+    ) {
+      try {
+        await reauthenticateWithPopup(user, googleProvider);
+        await updatePassword(user, payload.newPassword);
+        await user.reload().catch(() => {});
+        return { ok: true };
+      } catch (reauthErr: any) {
+        return {
+          ok: false,
+          error:
+            reauthErr?.message ||
+            'Gagal memverifikasi ulang akun Google sebelum mengganti kata sandi.',
+        };
+      }
+    }
+    if (
+      err?.code === 'auth/wrong-password' ||
+      err?.code === 'auth/invalid-credential'
+    ) {
+      return {
+        ok: false,
+        error: 'Kata sandi saat ini tidak sesuai.',
+      };
+    }
     if (err?.code === 'auth/requires-recent-login') {
       return {
         ok: false,
         error:
-          'Demi keamanan, silakan keluar lalu login ulang terlebih dahulu sebelum mengganti kata sandi Firebase Auth.',
+          'Demi keamanan, silakan keluar lalu login ulang atau ubah melalui Profil Dinkes dengan memasukkan kata sandi saat ini.',
       };
     }
     return {
@@ -1397,6 +1525,16 @@ export async function updateFirebaseAccountPassword(
       error: err?.message || 'Gagal memperbarui kata sandi Firebase Auth.',
     };
   }
+}
+
+export async function updateFirebaseAccountPassword(
+  newPassword: string
+): Promise<{ ok: boolean; error?: string }> {
+  return changeFirebasePasswordForCurrentUser({
+    currentPassword: '',
+    newPassword,
+    skipCurrentPasswordIfUnset: true,
+  });
 }
 
 export async function signInWithGoogleAccount(): Promise<ResolvedFirebaseSession> {
@@ -1955,6 +2093,7 @@ export async function seedInitialFirestoreIfNeeded(
   const inviteOpsMap = new Map<string, BatchWriteOp>();
   payload.accounts.forEach((acc) => {
     if (acc.id === session.firebaseUser.uid) return;
+    if (isBootstrappedAuth && acc.id === 'usr-super-admin') return;
     const docId = sanitizeId(acc.id);
     officerOpsMap.set(docId, {
       ref: doc(db, 'officer_accounts', docId),
@@ -3195,30 +3334,101 @@ export async function syncPortalLogosBatchToFirestore(
 
 export async function persistUserProfileToFirestore(payload: {
   displayName: string;
+  username?: string;
+  prevUsername?: string;
+  unitName?: string;
   email: string;
   nip: string;
   phone: string;
-}): Promise<void> {
-  if (!isFirebaseWriteReady() || !auth.currentUser) return;
-  const uid = auth.currentUser.uid;
+}): Promise<{ ok: boolean; error?: string; resolvedUsername?: string }> {
+  if (!isFirebaseWriteReady() || !auth.currentUser) {
+    return {
+      ok: false,
+      error: 'Sesi Firebase belum aktif. Silakan masuk ulang terlebih dahulu.',
+    };
+  }
+
+  const currentUser = auth.currentUser;
+  const uid = currentUser.uid;
+  const cleanUid = sanitizeId(uid);
+  const authEmailLower = (currentUser.email || '').trim().toLowerCase();
+  const isCurrentSynthetic = isSyntheticEmail(authEmailLower);
+
+  const cleanDisplayName = truncateNonEmpty(payload.displayName, 120, 'Petugas');
   const cleanEmail = payload.email.trim().toLowerCase();
   const validLinked =
     Boolean(cleanEmail) &&
     !isSyntheticEmail(cleanEmail) &&
     /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail);
+
+  const cleanUsername = payload.username?.trim();
+  const prevUsernameLower = (payload.prevUsername || '').trim().toLowerCase();
+  const newUsernameLower = cleanUsername ? cleanUsername.toLowerCase() : '';
+
+  if (cleanUsername !== undefined) {
+    if (cleanUsername.length < 3 || cleanUsername.length > 64) {
+      return {
+        ok: false,
+        error: 'Username harus terdiri dari 3 hingga 64 karakter.',
+      };
+    }
+    if (!/^[a-zA-Z0-9_-]+$/.test(cleanUsername)) {
+      return {
+        ok: false,
+        error:
+          'Username hanya boleh berisi huruf, angka, garis bawah (_), atau tanda hubung (-).',
+      };
+    }
+  }
+
   try {
+    const userDocRef = doc(db, 'users', uid);
+    const privateDocRef = doc(db, 'users', uid, 'private', 'info');
+    const adminRef = doc(db, 'admins', uid);
+
+    const [userSnap, adminSnap, newUnameSnap, prevUnameSnap] = await Promise.all([
+      getDoc(userDocRef).catch(() => null),
+      getDoc(adminRef).catch(() => null),
+      cleanUsername
+        ? getDoc(doc(db, 'usernames', newUsernameLower)).catch(() => null)
+        : Promise.resolve(null),
+      prevUsernameLower && prevUsernameLower !== newUsernameLower
+        ? getDoc(doc(db, 'usernames', prevUsernameLower)).catch(() => null)
+        : Promise.resolve(null),
+    ]);
+
+    if (
+      cleanUsername &&
+      newUnameSnap?.exists() &&
+      newUnameSnap.data()?.uid !== uid
+    ) {
+      return {
+        ok: false,
+        error: `Username "${cleanUsername}" sudah digunakan oleh akun lain di Cloud Firestore.`,
+      };
+    }
+
+    if (!userSnap?.exists()) {
+      await resolveOrBootstrapFirebaseUser(currentUser);
+    }
+
     const batch = writeBatch(db);
-    batch.update(doc(db, 'users', uid), {
-      displayName: truncateNonEmpty(payload.displayName, 120, 'Petugas'),
+    batch.update(userDocRef, {
+      displayName: cleanDisplayName,
+      ...(cleanUsername ? { username: cleanUsername } : {}),
+      ...(payload.unitName?.trim()
+        ? { unitName: truncateNonEmpty(payload.unitName, 160, 'Unit Layanan') }
+        : {}),
       ...(validLinked
         ? { email: truncateBounded(cleanEmail, 160, ''), hasLinkedEmail: true }
         : {}),
       updatedAt: serverTimestamp(),
     });
     batch.set(
-      doc(db, 'users', uid, 'private', 'info'),
+      privateDocRef,
       {
-        uid: sanitizeId(uid),
+        uid: cleanUid,
+        ...(cleanUsername ? { username: cleanUsername } : {}),
         ...(cleanEmail
           ? { email: truncateBounded(cleanEmail, 160, ''), hasLinkedEmail: validLinked }
           : {}),
@@ -3228,8 +3438,45 @@ export async function persistUserProfileToFirestore(payload: {
       },
       { merge: true }
     );
+    if (adminSnap?.exists() && (cleanUsername || validLinked)) {
+      batch.update(adminRef, {
+        ...(cleanUsername ? { username: cleanUsername } : {}),
+        ...(validLinked ? { email: truncateBounded(cleanEmail, 160, '') } : {}),
+      });
+    }
+    if (cleanUsername) {
+      const newUnameRef = doc(db, 'usernames', newUsernameLower);
+      if (!newUnameSnap?.exists()) {
+        batch.set(newUnameRef, {
+          uid,
+          username: cleanUsername,
+          ...(isCurrentSynthetic ? { authEmail: authEmailLower } : {}),
+          createdAt: serverTimestamp(),
+        });
+      } else if (newUnameSnap.data()?.uid === uid) {
+        batch.update(newUnameRef, {
+          username: cleanUsername,
+          ...(isCurrentSynthetic ? { authEmail: authEmailLower } : {}),
+        });
+      }
+      if (
+        prevUsernameLower &&
+        prevUsernameLower !== newUsernameLower &&
+        prevUnameSnap?.exists() &&
+        prevUnameSnap.data()?.uid === uid
+      ) {
+        batch.delete(doc(db, 'usernames', prevUsernameLower));
+      }
+    }
     await batch.commit();
+    await updateProfile(currentUser, { displayName: cleanDisplayName }).catch(
+      () => {}
+    );
+    return { ok: true, resolvedUsername: cleanUsername };
   } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `users/${uid}`);
+    return {
+      ok: false,
+      error: getReadableFirestoreErrorMessage(err),
+    };
   }
 }

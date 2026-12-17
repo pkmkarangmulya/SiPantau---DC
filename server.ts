@@ -202,7 +202,6 @@ const SETTINGS_SUB_META: Record<string, { id: string; title: string }> = {
 const MASTER_SUB_META: Record<string, { id: string; title: string }> = {
   wilayah: { id: 'wilayah', title: 'Master Wilayah' },
   akun: { id: 'akun', title: 'Data Akun' },
-  profil_dinkes: { id: 'profil_dinkes', title: 'Profil Dinkes' },
 };
 
 const PUBLIC_META: Record<string, { id: string; title: string; subtitle: string }> = {
@@ -396,11 +395,11 @@ async function startServer() {
       await transporter.sendMail({
         from: smtpFrom,
         to: account.email,
-        subject: 'Reset Kata Sandi - SIPANTAU-DC',
-        text: `Halo ${account.name},\n\nKlik tautan berikut untuk melakukan reset kata sandi akun SIPANTAU-DC Anda (berlaku 15 menit):\n${resetLink}\n\nJika Anda tidak meminta reset kata sandi, abaikan email ini.`,
+        subject: 'Reset Kata Sandi - SIPANTAU-DCM',
+        text: `Halo ${account.name},\n\nKlik tautan berikut untuk melakukan reset kata sandi akun SIPANTAU-DCM Anda (berlaku 15 menit):\n${resetLink}\n\nJika Anda tidak meminta reset kata sandi, abaikan email ini.`,
         html: `
           <div style="font-family: sans-serif; color: #0f172a; max-width: 520px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px;">
-            <h2 style="margin: 0 0 12px; color: #022d1a;">Reset Kata Sandi SIPANTAU-DC</h2>
+            <h2 style="margin: 0 0 12px; color: #022d1a;">Reset Kata Sandi SIPANTAU-DCM</h2>
             <p style="margin: 0 0 16px; font-size: 14px; line-height: 1.6;">Halo <strong>${safeName}</strong>,</p>
             <p style="margin: 0 0 20px; font-size: 14px; line-height: 1.6;">Gunakan tombol di bawah ini untuk mengatur ulang kata sandi akun Anda. Tautan ini berlaku selama 15 menit.</p>
             <p style="margin: 0 0 20px;">
@@ -576,7 +575,7 @@ async function startServer() {
   }
 
   app.listen(port, '0.0.0.0', () => {
-    console.log(`SIPANTAU-DC server running on http://0.0.0.0:${port}`);
+    console.log(`SIPANTAU-DCM server running on http://0.0.0.0:${port}`);
   });
 }
 

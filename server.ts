@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import nodemailer from 'nodemailer';
+import { requireAuth, type AuthRequest } from './src/middleware/auth.ts';
+import { getOrCreateUser, getCasesForUser, createCase } from './src/db/queries.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -238,6 +240,66 @@ async function startServer() {
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, service: 'sipantau-dc', timestamp: new Date().toISOString() });
+  });
+
+  app.post('/api/db/sync-user', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user!.uid;
+      const email = req.user!.email || '';
+      const name = req.body?.name || req.user!.name || '';
+      const role = req.body?.role || 'puskesmas';
+      const user = await getOrCreateUser(uid, email, name, role);
+      res.json({ ok: true, user });
+    } catch (error: unknown) {
+      console.error('Failed to sync user:', error);
+      const message = error instanceof Error ? error.message : 'Failed to sync user';
+      res.status(500).json({ ok: false, error: message });
+    }
+  });
+
+  app.get('/api/db/cases', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user!.uid;
+      const email = req.user!.email || '';
+      await getOrCreateUser(uid, email);
+      const casesList = await getCasesForUser(uid);
+      res.json({ ok: true, cases: casesList });
+    } catch (error: unknown) {
+      console.error('Failed to fetch cases from DB:', error);
+      const message = error instanceof Error ? error.message : 'Failed to fetch cases';
+      res.status(500).json({ ok: false, error: message });
+    }
+  });
+
+  app.post('/api/db/cases', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user!.uid;
+      const email = req.user!.email || '';
+      await getOrCreateUser(uid, email);
+      const body = req.body;
+      if (!body?.caseId || !body?.patientName) {
+        res.status(400).json({ ok: false, error: 'caseId dan patientName wajib diisi.' });
+        return;
+      }
+      const newCase = await createCase(uid, {
+        caseId: body.caseId,
+        patientName: body.patientName,
+        nik: body.nik,
+        age: body.age ? Number(body.age) : undefined,
+        gender: body.gender,
+        address: body.address,
+        village: body.village,
+        district: body.district,
+        diagnosis: body.diagnosis,
+        labResult: body.labResult,
+        status: body.status,
+      });
+      res.json({ ok: true, case: newCase });
+    } catch (error: unknown) {
+      console.error('Failed to create case in DB:', error);
+      const message = error instanceof Error ? error.message : 'Failed to create case';
+      res.status(500).json({ ok: false, error: message });
+    }
   });
 
   app.post('/api/auth/sync-accounts', (req, res) => {

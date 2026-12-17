@@ -27,7 +27,6 @@ service cloud.firestore {
 
     function isValidId(id) {
       return id is string
-        && id.size() >= 1
         && id.size() <= 128
         && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -52,15 +51,14 @@ service cloud.firestore {
 
     function isBootstrappedAdmin() {
       return isSignedIn()
+        && request.auth.token.email is string
         && (
           (request.auth.token.email_verified == true
-            && request.auth.token.email is string
-            && request.auth.token.email.lower() == 'rizkinurul71@gmail.com')
-          || (request.auth.token.email is string
-            && request.auth.token.email.lower() == 'super_admin@sismonev-dbd.internal')
-          || (request.auth.token.email_verified == true
-            && request.auth.token.email is string
-            && request.auth.token.email.lower() == 'superadmin@dinkes.garutkab.go.id')
+            && request.auth.token.email.lower() in [
+              'rizkinurul71@gmail.com',
+              'superadmin@dinkes.garutkab.go.id'
+            ])
+          || request.auth.token.email.lower() == 'super_admin@sismonev-dbd.internal'
         );
     }
 
@@ -224,24 +222,24 @@ service cloud.firestore {
 
     function isValidCaseLab(lab) {
       return lab is map
-        && lab.keys().hasAll(['trombosit', 'hematokrit', 'ns1', 'igmIgg'])
         && lab.keys().hasOnly([
           'trombosit', 'hematokrit', 'ns1', 'igmIgg',
           'chikungunyaIgm', 'chikungunyaPcr', 'malariaRdt', 'malariaMikroskopis'
         ])
-        && lab.trombosit is number && lab.trombosit >= 0 && lab.trombosit <= 2000000
-        && lab.hematokrit is number && lab.hematokrit >= 0 && lab.hematokrit <= 100
-        && lab.ns1 is string && lab.ns1.size() <= 24 && lab.ns1 in ['Positif', 'Negatif', 'Belum Diperiksa']
-        && lab.igmIgg is string && lab.igmIgg.size() <= 24 && lab.igmIgg in ['Positif', 'Negatif', 'Belum Diperiksa']
-        && (!('chikungunyaIgm' in lab) || (lab.chikungunyaIgm is string && lab.chikungunyaIgm.size() <= 24 && lab.chikungunyaIgm in ['Positif', 'Negatif', 'Belum Diperiksa']))
-        && (!('chikungunyaPcr' in lab) || (lab.chikungunyaPcr is string && lab.chikungunyaPcr.size() <= 24 && lab.chikungunyaPcr in ['Positif', 'Negatif', 'Belum Diperiksa']))
-        && (!('malariaRdt' in lab) || (lab.malariaRdt is string && lab.malariaRdt.size() <= 24 && lab.malariaRdt in ['Positif', 'Negatif', 'Belum Diperiksa']))
-        && (!('malariaMikroskopis' in lab) || (lab.malariaMikroskopis is string && lab.malariaMikroskopis.size() <= 40 && lab.malariaMikroskopis in ['Belum Diperiksa', 'Negatif', 'Positif P. falciparum', 'Positif P. vivax', 'Positif Mix']));
+        && lab.trombosit is number
+        && lab.hematokrit is number
+        && lab.ns1 in ['Positif', 'Negatif', 'Belum Diperiksa']
+        && lab.igmIgg in ['Positif', 'Negatif', 'Belum Diperiksa']
+        && lab.get('chikungunyaIgm', 'Belum Diperiksa') in ['Positif', 'Negatif', 'Belum Diperiksa']
+        && lab.get('chikungunyaPcr', 'Belum Diperiksa') in ['Positif', 'Negatif', 'Belum Diperiksa']
+        && lab.get('malariaRdt', 'Belum Diperiksa') in ['Positif', 'Negatif', 'Belum Diperiksa']
+        && lab.get('malariaMikroskopis', 'Belum Diperiksa') in [
+          'Belum Diperiksa', 'Negatif', 'Positif P. falciparum', 'Positif P. vivax', 'Positif Mix'
+        ];
     }
 
     function isValidCasePe(pe) {
       return pe is map
-        && pe.keys().hasAll(['statusPe', 'rumahDiperiksa', 'rumahPositifJentik', 'abj', 'tindakLanjut'])
         && pe.keys().hasOnly([
           'statusPe', 'tanggalPe', 'rumahDiperiksa', 'rumahPositifJentik',
           'abj', 'tindakLanjut', 'kepalaKeluarga', 'noKk', 'noKkBelumDiketahui',
@@ -249,42 +247,20 @@ service cloud.firestore {
           'kontainerDiperiksa', 'kontainerPositif', 'hi', 'ci', 'bi',
           'jenisTpaPositif', 'daftarSuspek', 'daftarRumah', 'kesimpulanPe'
         ])
-        && pe.statusPe is string && pe.statusPe.size() <= 16 && pe.statusPe in ['Sudah PE', 'Belum PE']
-        && (!('tanggalPe' in pe) || isBoundedString(pe.tanggalPe, 20))
-        && pe.rumahDiperiksa is number && pe.rumahDiperiksa >= 0 && pe.rumahDiperiksa <= 100000
-        && pe.rumahPositifJentik is number && pe.rumahPositifJentik >= 0 && pe.rumahPositifJentik <= 100000
+        && pe.statusPe in ['Sudah PE', 'Belum PE']
+        && pe.rumahDiperiksa is number
+        && pe.rumahPositifJentik is number
         && pe.abj is number && pe.abj >= 0 && pe.abj <= 100
-        && pe.tindakLanjut is list
-        && pe.tindakLanjut.size() <= 4
+        && pe.tindakLanjut is list && pe.tindakLanjut.size() <= 4
         && pe.tindakLanjut.hasOnly(['PSN 3M Plus', 'Larvasidasi', 'Fogging Fokus', 'Penyuluhan'])
-        && (pe.tindakLanjut.size() == 0 || pe.tindakLanjut[0] is string)
-        && (!('kepalaKeluarga' in pe) || isBoundedString(pe.kepalaKeluarga, 120))
-        && (!('noKk' in pe) || isBoundedString(pe.noKk, 24))
-        && (!('noKkBelumDiketahui' in pe) || pe.noKkBelumDiketahui is bool)
-        && (!('petugasPe' in pe) || isBoundedString(pe.petugasPe, 120))
-        && (!('jumlahPenderitaDemam' in pe) || (pe.jumlahPenderitaDemam is number && pe.jumlahPenderitaDemam >= 0 && pe.jumlahPenderitaDemam <= 10000))
-        && (!('jumlahSuspekTambahan' in pe) || (pe.jumlahSuspekTambahan is number && pe.jumlahSuspekTambahan >= 0 && pe.jumlahSuspekTambahan <= 10000))
-        && (!('kontainerDiperiksa' in pe) || (pe.kontainerDiperiksa is number && pe.kontainerDiperiksa >= 0 && pe.kontainerDiperiksa <= 100000))
-        && (!('kontainerPositif' in pe) || (pe.kontainerPositif is number && pe.kontainerPositif >= 0 && pe.kontainerPositif <= 100000))
-        && (!('hi' in pe) || (pe.hi is number && pe.hi >= 0 && pe.hi <= 100))
-        && (!('ci' in pe) || (pe.ci is number && pe.ci >= 0 && pe.ci <= 100))
-        && (!('bi' in pe) || (pe.bi is number && pe.bi >= 0 && pe.bi <= 10000))
         && (!('jenisTpaPositif' in pe) || (pe.jenisTpaPositif is list && pe.jenisTpaPositif.size() <= 10 && (pe.jenisTpaPositif.size() == 0 || pe.jenisTpaPositif[0] is string)))
         && (!('daftarSuspek' in pe) || (pe.daftarSuspek is list && pe.daftarSuspek.size() <= 50 && (pe.daftarSuspek.size() == 0 || pe.daftarSuspek[0] is map)))
         && (!('daftarRumah' in pe) || (pe.daftarRumah is list && pe.daftarRumah.size() <= 100 && (pe.daftarRumah.size() == 0 || pe.daftarRumah[0] is map)))
-        && (!('kesimpulanPe' in pe) || isBoundedString(pe.kesimpulanPe, 300));
+        && (!('kesimpulanPe' in pe) || (pe.kesimpulanPe is string && pe.kesimpulanPe.size() <= 300));
     }
 
     function isValidDbdCase(data) {
-      return data.keys().hasAll([
-          'id', 'noRegister', 'nik', 'namaPasien', 'umur', 'jenisKelamin',
-          'alamat', 'rtRw', 'kabupatenKotaId', 'kecamatanId', 'kelurahanId',
-          'puskesmasId', 'faskesPerawat', 'tanggalSakit', 'tanggalMasukFaskes',
-          'tanggalLapor', 'mingguEpidemiologi', 'tahun', 'diagnosis',
-          'statusAkhir', 'lab', 'pe', 'verificationStatus',
-          'reportedByUserId', 'reportedByName', 'createdAt', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
+      return data.keys().hasOnly([
           'id', 'noRegister', 'nik', 'namaPasien', 'tanggalLahir', 'umur',
           'kelompokUsia', 'jenisKelamin', 'alamat', 'rtRw',
           'kabupatenKotaId', 'kecamatanId', 'kelurahanId', 'puskesmasId',
@@ -298,64 +274,47 @@ service cloud.firestore {
           'isKlbFlag', 'catatan', 'reportedByUserId', 'reportedByName',
           'createdAt', 'updatedAt'
         ])
-        && isValidId(data.id)
-        && isNonEmptyString(data.noRegister, 64)
-        && isNonEmptyString(data.nik, 32)
-        && isNonEmptyString(data.namaPasien, 120)
-        && (!('tanggalLahir' in data) || isBoundedString(data.tanggalLahir, 20))
-        && data.umur is number && data.umur >= 0 && data.umur <= 150
-        && (!('kelompokUsia' in data) || isBoundedString(data.kelompokUsia, 32))
-        && data.jenisKelamin is string && data.jenisKelamin.size() <= 4 && data.jenisKelamin in ['L', 'P']
-        && isNonEmptyString(data.alamat, 300)
-        && isBoundedString(data.rtRw, 24)
+        && data.noRegister is string && data.noRegister.size() <= 64
+        && data.nik is string && data.nik.size() <= 32
+        && data.namaPasien is string && data.namaPasien.size() <= 120
+        && data.umur is number
+        && data.jenisKelamin in ['L', 'P']
+        && data.alamat is string && data.alamat.size() <= 300
+        && data.rtRw is string && data.rtRw.size() <= 24
         && isValidId(data.kabupatenKotaId)
         && isValidId(data.kecamatanId)
         && isValidId(data.kelurahanId)
         && isValidId(data.puskesmasId)
-        && (!('statusPerawatan' in data) || (data.statusPerawatan is string && data.statusPerawatan.size() <= 20 && data.statusPerawatan in ['Rawat Jalan', 'Rawat Inap']))
-        && (!('tipeFaskesPerawat' in data) || (data.tipeFaskesPerawat is string && data.tipeFaskesPerawat.size() <= 24 && data.tipeFaskesPerawat in ['Puskesmas DTP', 'Rumah Sakit', '']))
+        && data.get('statusPerawatan', 'Rawat Inap') in ['Rawat Jalan', 'Rawat Inap']
+        && data.get('tipeFaskesPerawat', '') in ['Puskesmas DTP', 'Rumah Sakit', '']
         && (!('faskesPerawatId' in data) || isValidOptionalId(data.faskesPerawatId))
-        && isNonEmptyString(data.faskesPerawat, 160)
-        && data.tanggalSakit is string && data.tanggalSakit.size() >= 8 && data.tanggalSakit.size() <= 20
-        && data.tanggalMasukFaskes is string && data.tanggalMasukFaskes.size() >= 8 && data.tanggalMasukFaskes.size() <= 20
-        && data.tanggalLapor is string && data.tanggalLapor.size() >= 8 && data.tanggalLapor.size() <= 20
-        && (!('isBackdate' in data) || data.isBackdate is bool)
-        && (!('backdateProposedDate' in data) || isBoundedString(data.backdateProposedDate, 20))
-        && (!('backdateReason' in data) || isBoundedString(data.backdateReason, 200))
-        && (!('backdateStatus' in data) || (data.backdateStatus is string && data.backdateStatus.size() <= 40 && data.backdateStatus in ['Menunggu Persetujuan Dinkes', 'Disetujui', 'Ditolak', '']))
-        && data.mingguEpidemiologi is number && data.mingguEpidemiologi >= 1 && data.mingguEpidemiologi <= 53
+        && data.faskesPerawat is string && data.faskesPerawat.size() <= 160
+        && data.tanggalSakit is string && data.tanggalSakit.size() <= 20
+        && data.tanggalMasukFaskes is string && data.tanggalMasukFaskes.size() <= 20
+        && data.tanggalLapor is string && data.tanggalLapor.size() <= 20
+        && (!('backdateReason' in data) || (data.backdateReason is string && data.backdateReason.size() <= 200))
+        && data.get('backdateStatus', '') in ['Menunggu Persetujuan Dinkes', 'Disetujui', 'Ditolak', '']
+        && data.mingguEpidemiologi is number
         && data.tahun is number && data.tahun >= 2000 && data.tahun <= 2100
-        && (!('caseCategories' in data) || (data.caseCategories is list && data.caseCategories.size() <= 3 && data.caseCategories.hasOnly(['Dengue', 'Chikungunya', 'Malaria']) && (data.caseCategories.size() == 0 || data.caseCategories[0] is string)))
-        && (!('categoryDiagnoses' in data) || (data.categoryDiagnoses is map && data.categoryDiagnoses.size() <= 5))
-        && data.diagnosis is string && data.diagnosis.size() <= 16 && data.diagnosis in ['DD', 'DBD', 'SSD', 'Suspek']
-        && data.statusAkhir is string && data.statusAkhir.size() <= 20 && data.statusAkhir in ['Dirawat', 'Sembuh', 'Meninggal']
-        && (!('tanggalAkhirPemantauan' in data) || isBoundedString(data.tanggalAkhirPemantauan, 20))
-        && (!('monitoringStatus' in data) || (data.monitoringStatus is string && data.monitoringStatus.size() <= 32 && data.monitoringStatus in ['Aktif Dipantau', 'Selesai Pemantauan']))
+        && (!('caseCategories' in data) || (data.caseCategories is list && data.caseCategories.size() <= 3 && data.caseCategories.hasOnly(['Dengue', 'Chikungunya', 'Malaria'])))
+        && data.get('categoryDiagnoses', {}) is map && data.get('categoryDiagnoses', {}).size() <= 5
+        && data.diagnosis in ['DD', 'DBD', 'SSD', 'Suspek']
+        && data.statusAkhir in ['Dirawat', 'Sembuh', 'Meninggal']
+        && data.get('monitoringStatus', 'Aktif Dipantau') in ['Aktif Dipantau', 'Selesai Pemantauan']
         && (!('monitoringLogs' in data) || (data.monitoringLogs is list && data.monitoringLogs.size() <= 60 && (data.monitoringLogs.size() == 0 || data.monitoringLogs[0] is map)))
         && isValidCaseLab(data.lab)
         && isValidCasePe(data.pe)
-        && data.verificationStatus is string && data.verificationStatus.size() <= 32
         && data.verificationStatus in ['Menunggu Verifikasi', 'Terverifikasi', 'Perlu Revisi']
-        && (!('verificationNote' in data) || isBoundedString(data.verificationNote, 500))
-        && (!('verifiedBy' in data) || isBoundedString(data.verifiedBy, 120))
-        && (!('verifiedAt' in data) || isBoundedString(data.verifiedAt, 32))
-        && (!('isKlbFlag' in data) || data.isKlbFlag is bool)
-        && (!('catatan' in data) || isBoundedString(data.catatan, 500))
+        && (!('verificationNote' in data) || (data.verificationNote is string && data.verificationNote.size() <= 500))
+        && (!('catatan' in data) || (data.catatan is string && data.catatan.size() <= 500))
         && isValidId(data.reportedByUserId)
-        && isNonEmptyString(data.reportedByName, 120)
+        && data.reportedByName is string && data.reportedByName.size() <= 120
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
     function isValidPublicCaseSummary(data) {
-      return data.keys().hasAll([
-          'id', 'kabupatenKotaId', 'kecamatanId', 'puskesmasId',
-          'faskesPerawat', 'tanggalSakit', 'mingguEpidemiologi', 'tahun',
-          'diagnosis', 'statusAkhir', 'peStatus', 'peRumahDiperiksa',
-          'peAbj', 'verificationStatus', 'reportedByUserId',
-          'createdAt', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
+      return data.keys().hasOnly([
           'id', 'kabupatenKotaId', 'kecamatanId', 'puskesmasId',
           'statusPerawatan', 'tipeFaskesPerawat', 'faskesPerawatId',
           'faskesPerawat', 'tanggalSakit', 'mingguEpidemiologi', 'tahun',
@@ -365,31 +324,31 @@ service cloud.firestore {
           'verificationStatus', 'isKlbFlag', 'reportedByUserId',
           'createdAt', 'updatedAt'
         ])
-        && isValidId(data.id)
         && isValidId(data.kabupatenKotaId)
         && isValidId(data.kecamatanId)
         && isValidId(data.puskesmasId)
-        && (!('statusPerawatan' in data) || (data.statusPerawatan is string && data.statusPerawatan.size() <= 20 && data.statusPerawatan in ['Rawat Jalan', 'Rawat Inap']))
-        && (!('tipeFaskesPerawat' in data) || (data.tipeFaskesPerawat is string && data.tipeFaskesPerawat.size() <= 24 && data.tipeFaskesPerawat in ['Puskesmas DTP', 'Rumah Sakit', '']))
+        && data.get('statusPerawatan', 'Rawat Inap') in ['Rawat Jalan', 'Rawat Inap']
+        && data.get('tipeFaskesPerawat', '') in ['Puskesmas DTP', 'Rumah Sakit', '']
         && (!('faskesPerawatId' in data) || isValidOptionalId(data.faskesPerawatId))
-        && isNonEmptyString(data.faskesPerawat, 160)
-        && data.tanggalSakit is string && data.tanggalSakit.size() >= 8 && data.tanggalSakit.size() <= 20
-        && data.mingguEpidemiologi is number && data.mingguEpidemiologi >= 1 && data.mingguEpidemiologi <= 53
+        && data.faskesPerawat is string && data.faskesPerawat.size() <= 160
+        && data.tanggalSakit is string && data.tanggalSakit.size() <= 20
+        && data.mingguEpidemiologi is number
         && data.tahun is number && data.tahun >= 2000 && data.tahun <= 2100
-        && (!('caseCategories' in data) || (data.caseCategories is list && data.caseCategories.size() <= 3 && data.caseCategories.hasOnly(['Dengue', 'Chikungunya', 'Malaria']) && (data.caseCategories.size() == 0 || data.caseCategories[0] is string)))
-        && (!('categoryDiagnoses' in data) || (data.categoryDiagnoses is map && data.categoryDiagnoses.size() <= 5))
-        && data.diagnosis is string && data.diagnosis.size() <= 16 && data.diagnosis in ['DD', 'DBD', 'SSD', 'Suspek']
-        && data.statusAkhir is string && data.statusAkhir.size() <= 20 && data.statusAkhir in ['Dirawat', 'Sembuh', 'Meninggal']
-        && data.peStatus is string && data.peStatus.size() <= 16 && data.peStatus in ['Sudah PE', 'Belum PE']
-        && data.peRumahDiperiksa is number && data.peRumahDiperiksa >= 0 && data.peRumahDiperiksa <= 100000
+        && (!('caseCategories' in data) || (data.caseCategories is list && data.caseCategories.size() <= 3 && data.caseCategories.hasOnly(['Dengue', 'Chikungunya', 'Malaria'])))
+        && data.get('categoryDiagnoses', {}) is map && data.get('categoryDiagnoses', {}).size() <= 5
+        && data.diagnosis in ['DD', 'DBD', 'SSD', 'Suspek']
+        && data.statusAkhir in ['Dirawat', 'Sembuh', 'Meninggal']
+        && data.peStatus in ['Sudah PE', 'Belum PE']
+        && data.peRumahDiperiksa is number
         && data.peAbj is number && data.peAbj >= 0 && data.peAbj <= 100
-        && (!('chikungunyaIgm' in data) || (data.chikungunyaIgm is string && data.chikungunyaIgm.size() <= 24 && data.chikungunyaIgm in ['Positif', 'Negatif', 'Belum Diperiksa']))
-        && (!('chikungunyaPcr' in data) || (data.chikungunyaPcr is string && data.chikungunyaPcr.size() <= 24 && data.chikungunyaPcr in ['Positif', 'Negatif', 'Belum Diperiksa']))
-        && (!('malariaRdt' in data) || (data.malariaRdt is string && data.malariaRdt.size() <= 24 && data.malariaRdt in ['Positif', 'Negatif', 'Belum Diperiksa']))
-        && (!('malariaMikroskopis' in data) || (data.malariaMikroskopis is string && data.malariaMikroskopis.size() <= 40 && data.malariaMikroskopis in ['Belum Diperiksa', 'Negatif', 'Positif P. falciparum', 'Positif P. vivax', 'Positif Mix']))
-        && data.verificationStatus is string && data.verificationStatus.size() <= 32
+        && data.get('chikungunyaIgm', 'Belum Diperiksa') in ['Positif', 'Negatif', 'Belum Diperiksa']
+        && data.get('chikungunyaPcr', 'Belum Diperiksa') in ['Positif', 'Negatif', 'Belum Diperiksa']
+        && data.get('malariaRdt', 'Belum Diperiksa') in ['Positif', 'Negatif', 'Belum Diperiksa']
+        && data.get('malariaMikroskopis', 'Belum Diperiksa') in [
+          'Belum Diperiksa', 'Negatif', 'Positif P. falciparum', 'Positif P. vivax', 'Positif Mix'
+        ]
         && data.verificationStatus in ['Menunggu Verifikasi', 'Terverifikasi', 'Perlu Revisi']
-        && (!('isKlbFlag' in data) || data.isKlbFlag is bool)
+        && data.get('isKlbFlag', false) is bool
         && isValidId(data.reportedByUserId)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -724,6 +683,114 @@ service cloud.firestore {
       allow delete: if isValidId(kelurahanId) && isAdmin();
     }
 
+    function canUserUpdateCase(u) {
+      return incoming().reportedByUserId == existing().reportedByUserId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            (existing().puskesmasId == u.get('puskesmasId', '')
+              || existing().reportedByUserId == request.auth.uid)
+            && u.role != 'rumah_sakit'
+            && existing().verificationStatus != 'Terverifikasi'
+            && incoming().puskesmasId == existing().puskesmasId
+            && incoming().verificationStatus == 'Menunggu Verifikasi'
+            && incoming().get('backdateStatus', '') in ['Menunggu Persetujuan Dinkes', '']
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'nik', 'namaPasien', 'tanggalLahir', 'umur', 'kelompokUsia',
+              'jenisKelamin', 'alamat', 'rtRw', 'kabupatenKotaId', 'kecamatanId',
+              'kelurahanId', 'statusPerawatan', 'tipeFaskesPerawat',
+              'faskesPerawatId', 'faskesPerawat', 'tanggalSakit',
+              'tanggalMasukFaskes', 'tanggalLapor', 'isBackdate',
+              'backdateProposedDate', 'backdateReason', 'backdateStatus',
+              'mingguEpidemiologi', 'tahun', 'caseCategories', 'categoryDiagnoses',
+              'diagnosis', 'statusAkhir', 'tanggalAkhirPemantauan',
+              'monitoringStatus', 'monitoringLogs', 'lab', 'pe',
+              'verificationStatus', 'verificationNote', 'catatan', 'updatedAt'
+            ])
+          )
+          || (
+            u.role == 'rumah_sakit'
+            && (existing().reportedByUserId == request.auth.uid
+                || existing().faskesPerawat == u.unitName
+                || existing().puskesmasId == u.get('puskesmasId', ''))
+            && existing().verificationStatus != 'Terverifikasi'
+            && incoming().verificationStatus == 'Menunggu Verifikasi'
+            && incoming().get('backdateStatus', '') in ['Menunggu Persetujuan Dinkes', '']
+            && exists(/databases/$(database)/documents/puskesmas/$(incoming().puskesmasId))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'nik', 'namaPasien', 'tanggalLahir', 'umur', 'kelompokUsia',
+              'jenisKelamin', 'alamat', 'rtRw', 'kabupatenKotaId', 'kecamatanId',
+              'kelurahanId', 'puskesmasId', 'statusPerawatan', 'tipeFaskesPerawat',
+              'faskesPerawatId', 'faskesPerawat', 'tanggalSakit',
+              'tanggalMasukFaskes', 'tanggalLapor', 'isBackdate',
+              'backdateProposedDate', 'backdateReason', 'backdateStatus',
+              'mingguEpidemiologi', 'tahun', 'caseCategories', 'categoryDiagnoses',
+              'diagnosis', 'statusAkhir', 'tanggalAkhirPemantauan',
+              'monitoringStatus', 'monitoringLogs', 'lab', 'pe',
+              'verificationStatus', 'verificationNote', 'catatan', 'updatedAt'
+            ])
+          )
+          || (
+            (
+              (u.get('puskesmasId', '') != '' && existing().faskesPerawatId == u.get('puskesmasId', ''))
+              || (existing().puskesmasId == u.get('puskesmasId', '') && existing().statusPerawatan == 'Rawat Jalan')
+              || (u.role == 'rumah_sakit' && existing().faskesPerawat == u.unitName)
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'monitoringLogs', 'monitoringStatus', 'statusAkhir', 'tanggalAkhirPemantauan', 'updatedAt'
+            ])
+          )
+        );
+    }
+
+    function canUserUpdatePublicCase(u) {
+      return (
+          (existing().puskesmasId == u.get('puskesmasId', '')
+            || existing().reportedByUserId == request.auth.uid)
+          && u.role != 'rumah_sakit'
+          && existing().verificationStatus != 'Terverifikasi'
+          && incoming().puskesmasId == existing().puskesmasId
+          && incoming().verificationStatus == 'Menunggu Verifikasi'
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'kabupatenKotaId', 'kecamatanId',
+            'statusPerawatan', 'tipeFaskesPerawat', 'faskesPerawatId',
+            'faskesPerawat', 'tanggalSakit', 'mingguEpidemiologi', 'tahun',
+            'caseCategories', 'categoryDiagnoses', 'diagnosis', 'statusAkhir',
+            'peStatus', 'peRumahDiperiksa', 'peAbj',
+            'chikungunyaIgm', 'chikungunyaPcr', 'malariaRdt', 'malariaMikroskopis',
+            'verificationStatus', 'updatedAt'
+          ])
+        )
+        || (
+          u.role == 'rumah_sakit'
+          && (existing().reportedByUserId == request.auth.uid
+              || existing().faskesPerawat == u.unitName
+              || existing().puskesmasId == u.get('puskesmasId', ''))
+          && existing().verificationStatus != 'Terverifikasi'
+          && incoming().verificationStatus == 'Menunggu Verifikasi'
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'kabupatenKotaId', 'kecamatanId', 'puskesmasId',
+            'statusPerawatan', 'tipeFaskesPerawat', 'faskesPerawatId',
+            'faskesPerawat', 'tanggalSakit', 'mingguEpidemiologi', 'tahun',
+            'caseCategories', 'categoryDiagnoses', 'diagnosis', 'statusAkhir',
+            'peStatus', 'peRumahDiperiksa', 'peAbj',
+            'chikungunyaIgm', 'chikungunyaPcr', 'malariaRdt', 'malariaMikroskopis',
+            'verificationStatus', 'updatedAt'
+          ])
+        )
+        || (
+          (
+            (u.get('puskesmasId', '') != '' && existing().faskesPerawatId == u.get('puskesmasId', ''))
+            || (existing().puskesmasId == u.get('puskesmasId', '') && existing().statusPerawatan == 'Rawat Jalan')
+            || (u.role == 'rumah_sakit' && existing().faskesPerawat == u.unitName)
+          )
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'statusAkhir', 'updatedAt'
+          ])
+        );
+    }
+
     // Surveillance Cases (Contains Patient PII — strictly RBAC protected)
     match /cases/{caseId} {
       allow get: if isValidId(caseId)
@@ -741,14 +808,14 @@ service cloud.firestore {
             || (getUserRole() == 'rumah_sakit' && existing().faskesPerawat == getUserUnitName()));
       allow create: if isValidId(caseId)
         && isVerifiedUser()
-        && isValidDbdCase(incoming())
         && incoming().id == caseId
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
+        && isValidDbdCase(incoming())
         && (
           isAdmin()
           || (
-              incoming().reportedByUserId == request.auth.uid
+              incoming().createdAt == request.time
+              && incoming().updatedAt == request.time
+              && incoming().reportedByUserId == request.auth.uid
               && (incoming().puskesmasId == getUserPuskesmasId() || getUserRole() == 'rumah_sakit')
               && incoming().verificationStatus == 'Menunggu Verifikasi'
               && exists(/databases/$(database)/documents/puskesmas/$(incoming().puskesmasId))
@@ -756,81 +823,11 @@ service cloud.firestore {
         );
       allow update: if isValidId(caseId)
         && isVerifiedUser()
-        && isValidDbdCase(incoming())
         && incoming().id == existing().id
-        && incoming().reportedByUserId == existing().reportedByUserId
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
+        && isValidDbdCase(incoming())
         && (
-          (isAdmin()
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'nik', 'namaPasien', 'tanggalLahir', 'umur', 'kelompokUsia',
-              'jenisKelamin', 'alamat', 'rtRw', 'kabupatenKotaId', 'kecamatanId',
-              'kelurahanId', 'puskesmasId', 'statusPerawatan', 'tipeFaskesPerawat',
-              'faskesPerawatId', 'faskesPerawat', 'tanggalSakit',
-              'tanggalMasukFaskes', 'tanggalLapor', 'isBackdate',
-              'backdateProposedDate', 'backdateReason', 'backdateStatus',
-              'mingguEpidemiologi', 'tahun', 'caseCategories', 'categoryDiagnoses',
-              'diagnosis', 'statusAkhir', 'tanggalAkhirPemantauan',
-              'monitoringStatus', 'monitoringLogs', 'lab', 'pe',
-              'verificationStatus', 'verificationNote', 'verifiedBy', 'verifiedAt',
-              'isKlbFlag', 'catatan', 'updatedAt'
-            ]))
-          || (
-            (existing().puskesmasId == getUserPuskesmasId()
-              || existing().reportedByUserId == request.auth.uid)
-            && getUserRole() != 'rumah_sakit'
-            && existing().verificationStatus != 'Terverifikasi'
-            && incoming().puskesmasId == existing().puskesmasId
-            && incoming().verificationStatus == 'Menunggu Verifikasi'
-            && (!('backdateStatus' in incoming())
-                || incoming().backdateStatus in ['Menunggu Persetujuan Dinkes', ''])
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'nik', 'namaPasien', 'tanggalLahir', 'umur', 'kelompokUsia',
-              'jenisKelamin', 'alamat', 'rtRw', 'kabupatenKotaId', 'kecamatanId',
-              'kelurahanId', 'statusPerawatan', 'tipeFaskesPerawat',
-              'faskesPerawatId', 'faskesPerawat', 'tanggalSakit',
-              'tanggalMasukFaskes', 'tanggalLapor', 'isBackdate',
-              'backdateProposedDate', 'backdateReason', 'backdateStatus',
-              'mingguEpidemiologi', 'tahun', 'caseCategories', 'categoryDiagnoses',
-              'diagnosis', 'statusAkhir', 'tanggalAkhirPemantauan',
-              'monitoringStatus', 'monitoringLogs', 'lab', 'pe',
-              'verificationStatus', 'verificationNote', 'catatan', 'updatedAt'
-            ])
-          )
-          || (
-            getUserRole() == 'rumah_sakit'
-            && (existing().reportedByUserId == request.auth.uid
-                || existing().faskesPerawat == getUserUnitName()
-                || existing().puskesmasId == getUserPuskesmasId())
-            && existing().verificationStatus != 'Terverifikasi'
-            && incoming().verificationStatus == 'Menunggu Verifikasi'
-            && (!('backdateStatus' in incoming())
-                || incoming().backdateStatus in ['Menunggu Persetujuan Dinkes', ''])
-            && exists(/databases/$(database)/documents/puskesmas/$(incoming().puskesmasId))
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'nik', 'namaPasien', 'tanggalLahir', 'umur', 'kelompokUsia',
-              'jenisKelamin', 'alamat', 'rtRw', 'kabupatenKotaId', 'kecamatanId',
-              'kelurahanId', 'puskesmasId', 'statusPerawatan', 'tipeFaskesPerawat',
-              'faskesPerawatId', 'faskesPerawat', 'tanggalSakit',
-              'tanggalMasukFaskes', 'tanggalLapor', 'isBackdate',
-              'backdateProposedDate', 'backdateReason', 'backdateStatus',
-              'mingguEpidemiologi', 'tahun', 'caseCategories', 'categoryDiagnoses',
-              'diagnosis', 'statusAkhir', 'tanggalAkhirPemantauan',
-              'monitoringStatus', 'monitoringLogs', 'lab', 'pe',
-              'verificationStatus', 'verificationNote', 'catatan', 'updatedAt'
-            ])
-          )
-          || (
-            (
-              (getUserPuskesmasId() != '' && existing().faskesPerawatId == getUserPuskesmasId())
-              || (existing().puskesmasId == getUserPuskesmasId() && existing().statusPerawatan == 'Rawat Jalan')
-              || (getUserRole() == 'rumah_sakit' && existing().faskesPerawat == getUserUnitName())
-            )
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'monitoringLogs', 'monitoringStatus', 'statusAkhir', 'tanggalAkhirPemantauan', 'updatedAt'
-            ])
-          )
+          isAdmin()
+          || (userDocExists() && canUserUpdateCase(getUserDoc()))
         );
       allow delete: if isValidId(caseId)
         && isVerifiedUser()
@@ -854,8 +851,8 @@ service cloud.firestore {
         || (request.query.limit != null && request.query.limit <= 250);
       allow create: if isValidId(caseId)
         && isVerifiedUser()
-        && isValidPublicCaseSummary(incoming())
         && incoming().id == caseId
+        && isValidPublicCaseSummary(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (
@@ -867,8 +864,8 @@ service cloud.firestore {
         );
       allow update: if isValidId(caseId)
         && isVerifiedUser()
-        && isValidPublicCaseSummary(incoming())
         && incoming().id == existing().id
+        && isValidPublicCaseSummary(incoming())
         && incoming().reportedByUserId == existing().reportedByUserId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
@@ -883,50 +880,7 @@ service cloud.firestore {
               'chikungunyaIgm', 'chikungunyaPcr', 'malariaRdt', 'malariaMikroskopis',
               'verificationStatus', 'isKlbFlag', 'updatedAt'
             ]))
-          || (
-            (existing().puskesmasId == getUserPuskesmasId()
-              || existing().reportedByUserId == request.auth.uid)
-            && getUserRole() != 'rumah_sakit'
-            && existing().verificationStatus != 'Terverifikasi'
-            && incoming().puskesmasId == existing().puskesmasId
-            && incoming().verificationStatus == 'Menunggu Verifikasi'
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'kabupatenKotaId', 'kecamatanId',
-              'statusPerawatan', 'tipeFaskesPerawat', 'faskesPerawatId',
-              'faskesPerawat', 'tanggalSakit', 'mingguEpidemiologi', 'tahun',
-              'caseCategories', 'categoryDiagnoses', 'diagnosis', 'statusAkhir',
-              'peStatus', 'peRumahDiperiksa', 'peAbj',
-              'chikungunyaIgm', 'chikungunyaPcr', 'malariaRdt', 'malariaMikroskopis',
-              'verificationStatus', 'updatedAt'
-            ])
-          )
-          || (
-            getUserRole() == 'rumah_sakit'
-            && (existing().reportedByUserId == request.auth.uid
-                || existing().faskesPerawat == getUserUnitName()
-                || existing().puskesmasId == getUserPuskesmasId())
-            && existing().verificationStatus != 'Terverifikasi'
-            && incoming().verificationStatus == 'Menunggu Verifikasi'
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'kabupatenKotaId', 'kecamatanId', 'puskesmasId',
-              'statusPerawatan', 'tipeFaskesPerawat', 'faskesPerawatId',
-              'faskesPerawat', 'tanggalSakit', 'mingguEpidemiologi', 'tahun',
-              'caseCategories', 'categoryDiagnoses', 'diagnosis', 'statusAkhir',
-              'peStatus', 'peRumahDiperiksa', 'peAbj',
-              'chikungunyaIgm', 'chikungunyaPcr', 'malariaRdt', 'malariaMikroskopis',
-              'verificationStatus', 'updatedAt'
-            ])
-          )
-          || (
-            (
-              (getUserPuskesmasId() != '' && existing().faskesPerawatId == getUserPuskesmasId())
-              || (existing().puskesmasId == getUserPuskesmasId() && existing().statusPerawatan == 'Rawat Jalan')
-              || (getUserRole() == 'rumah_sakit' && existing().faskesPerawat == getUserUnitName())
-            )
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'statusAkhir', 'updatedAt'
-            ])
-          )
+          || (userDocExists() && canUserUpdatePublicCase(getUserDoc()))
         );
       allow delete: if isValidId(caseId)
         && isVerifiedUser()

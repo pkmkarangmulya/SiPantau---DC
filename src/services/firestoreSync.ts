@@ -1656,8 +1656,9 @@ export async function seedInitialFirestoreIfNeeded(
     ops: Array<BatchWriteOp & { docId?: string; createData?: Record<string, unknown> }>
   ): Promise<void> => {
     if (ops.length === 0) return;
+    const chunkSize = label === 'cases' ? 1 : label === 'public_cases' ? 3 : 10;
     try {
-      await commitChunkedBatchSets(ops, 10);
+      await commitChunkedBatchSets(ops, chunkSize);
     } catch {
       const updateCount = ops.filter((o) => o.mode === 'update').length;
       const setCount = ops.length - updateCount;
